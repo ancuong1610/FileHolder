@@ -8,9 +8,8 @@ HELP_DE = f"""
 gefundenen Unterschiede und offenen Prüffälle.
 
 Die Ansicht wählen:
-- „{texts.PRESET_LABELS["important"]}“ zeigt Inhaltsänderungen mit hoher
-  Priorität, etwa Änderungen an Zahlen, Bedingungen oder Verneinungen.
-- „{texts.PRESET_LABELS["content"]}“ zeigt Inhaltsänderungen und Verschiebungen.
+- „{texts.PRESET_LABELS["content"]}“ (Standard) zeigt Inhaltsänderungen und
+  Verschiebungen.
 - „{texts.PRESET_LABELS["review"]}“ zeigt Befunde, die geprüft werden müssen,
   auch wenn ihre Auswirkung noch unbekannt ist.
 - „{texts.PRESET_LABELS["all"]}“ zeigt auch redaktionelle und noch nicht
@@ -36,8 +35,8 @@ die entsprechende Stelle. Die Beschriftung lautet
 „{texts.ANCHOR_CAPTION.format(action=texts.ANCHOR_ACTIONS["DELETED"])}“ oder
 „{texts.ANCHOR_CAPTION.format(action=texts.ANCHOR_ACTIONS["ADDED"])}“.
 
-Die „{texts.STRUCTURE}“ folgt den Abschnitten des neuen Dokuments. Abschnitte,
-die es nur im alten Dokument gibt, können am Ende stehen. Über „{texts.SEARCH}“
+Die „{texts.STRUCTURE}“ folgt den Abschnitten des neuen Dokuments.
+{texts.TREE_SIDE_NOTE} Über „{texts.SEARCH}“
 lassen sich Textausschnitte, Abschnittstitel und Befund-IDs finden. Während der
 Assistent sucht, zeigen Statuszeilen wie „{texts.CHAT_STEP_DETAILS.format(record_id="CHANGE-000001")}",
 woran er gerade arbeitet.
@@ -46,6 +45,6 @@ später erneut öffnen. Vermutliche lokale Umstellungen durch die Lesereihenfolg
 sind in der Gliederung ausgeblendet. Darauf weist die Zeile
 „{texts.EXCLUDED_LOCAL_REORDERS.format(count="…")}“ hin.
 
-Empfohlene Prüfreihenfolge: {texts.IMPORTANT} → {texts.IMPACT_LABELS["content"]}
+Empfohlene Prüfreihenfolge: {texts.IMPACT_LABELS["content"]}
 mit offenen Prüffällen → Blöcke → Verschiebungen → {texts.IMPACT_LABELS["editorial"]}.
 """.strip()

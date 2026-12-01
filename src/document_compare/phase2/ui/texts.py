@@ -57,8 +57,7 @@ IMPACT_LABELS = {
 }
 PRESET = "Ansicht"
 TABLE_LABEL = "Tabelle"
-PRESET_LABELS = {
-    "important": "Wichtige Änderungen",
+PRESET_LABELS = {  # the first key is the default view
     "content": "Alle inhaltlichen Änderungen",
     "review": "Offene Prüffälle",
     "all": "Alles",
@@ -73,7 +72,6 @@ BLOCK_FULL_PAGE_ACTIONS = {"ADDED": "hinzugefügt", "DELETED": "gelöscht"}
 BLOCK_MEMBERS = "Änderungen im Block"
 BLOCK_PAGES = "Seiten {pages}"
 BLOCK_PAGE = "Seite im Block"
-IMPORTANT = "Wichtig"
 IMPACT_SIGNALS = {
     "modal": "Modalverb",
     "negation": "Verneinung",
@@ -100,10 +98,12 @@ SIDE_LABELS = {"old": "Alt", "new": "Neu"}
 ORDER_LABELS = {"Document order": "Dokumentreihenfolge", "Section number": "Abschnittsnummer"}
 ORDER = "Reihenfolge"
 ORDER_NOTE = "Die Abschnitte stehen in der Reihenfolge des neuen Dokuments."
+TREE_SIDE_NOTE = ("Gelöschte Befunde stehen unter der Überschrift des alten Dokuments. "
+                  "Abschnitte, die es nur im alten Dokument gibt, sind mit „(nur Alt)“ gekennzeichnet.")
+OLD_ONLY_SUFFIX = " (nur Alt)"
 LEGEND = ("Rot = gelöscht, Grün = hinzugefügt, Orange = geändert oder verschoben, "
           "violett gestrichelt = Prüfung erforderlich (gestrichelte Umrandung = unsichere Zuordnung). "
-          "Die Abzeichen Inhalt, Redaktionell und Verschoben zeigen die Auswirkung. "
-          "Wichtig markiert Inhaltsänderungen mit hoher Priorität.")
+          "Die Abzeichen Inhalt, Redaktionell und Verschoben zeigen die Auswirkung.")
 PAGE_DISPLAY_FAILED = "Das Seitenbild konnte nicht angezeigt werden."
 PAGE_COUNT_ONE = " · {count} Seite"
 PAGE_COUNT_MANY = " · {count} Seiten"

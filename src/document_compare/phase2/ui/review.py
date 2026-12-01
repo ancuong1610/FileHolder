@@ -213,10 +213,6 @@ def filter_outline(outline: dict, preset: str = "all", ctype: str = "all", query
             return False
         if preset == "review":
             return _is_flagged(item)
-        if preset == "important":
-            if not item_impact.get("level"):
-                excluded_unknown_impact += 1
-            return item_impact.get("level") == "content" and item_impact.get("priority") == "high"
         if preset == "content":
             if not item_impact.get("level"):
                 excluded_unknown_impact += 1
@@ -227,7 +223,7 @@ def filter_outline(outline: dict, preset: str = "all", ctype: str = "all", query
     unplaced = [i for i in outline.get("unplaced") or []
                 if (not query or _matches(i, query)) and passes(i)]
     result = {"sections": sections, "unplaced": unplaced}
-    if preset in {"important", "content"}:
+    if preset == "content":
         result["excluded_unknown_impact"] = excluded_unknown_impact
     result["local_reorders"] = local_reorders
     return result
@@ -446,10 +442,7 @@ def _impact_badges(item: dict) -> str:
     level = impact.get("level")
     if level not in IMPACT_COLORS:
         return ""
-    badge = f":{IMPACT_COLORS[level]}-badge[{texts.IMPACT_LABELS[level]}]"
-    if level == "content" and impact.get("priority") == "high":
-        badge += f" :red-badge[{texts.IMPORTANT}]"
-    return badge
+    return f":{IMPACT_COLORS[level]}-badge[{texts.IMPACT_LABELS[level]}]"
 
 
 def _move_label(item: dict) -> str:
@@ -558,7 +551,10 @@ def _tree_node(node: dict, selected: dict | None, opened: set) -> None:
     items, children = node.get("items") or [], node.get("children") or []
     expandable = bool(items or children)
     is_open = node["section_id"] in opened
-    _caret_row(node["section_id"], node.get("title") or texts.UNTITLED, node["change_count"], expandable, is_open)
+    title = node.get("title") or texts.UNTITLED
+    if node.get("side") == "old":  # a section that exists only in the old document
+        title += texts.OLD_ONLY_SUFFIX
+    _caret_row(node["section_id"], title, node["change_count"], expandable, is_open)
     if expandable and is_open:
         with st.container(key=f"ind::{node['section_id']}"):
             for item in items:
@@ -574,6 +570,7 @@ def _order_control() -> str:
 
 def _tree(filtered: dict, selected: dict | None, has_sections: bool, mode: str) -> None:
     st.markdown(f"**{texts.STRUCTURE}**")
+    st.caption(texts.TREE_SIDE_NOTE)
     if mode == ORDER_OPTIONS[0] and not numbers_ascending(filtered["sections"]):
         st.caption(texts.ORDER_NOTE)
     opened = _open_set()

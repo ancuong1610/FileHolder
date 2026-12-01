@@ -362,6 +362,49 @@ class HandMadeTests(unittest.TestCase):
         self.assertEqual((retired["side"], retired["title"], retired["change_count"]), ("old", "Retired clause", 1))
         self.assertEqual(retired["items"][0]["section_path"], ["Retired clause"])
 
+    def test_repeated_title_merges_only_under_the_same_parent(self):
+        # Review finding: a deleted item under old "AT 4.1 / Erläuterungen" was shown under
+        # "AT 3.2 / Erläuterungen", because old sections merged with the first new section of that title.
+        def doc(prefix):
+            return [_section(f"{prefix}1", "AT 3.2 Prozesse", 1), _section(f"{prefix}2", "Erläuterungen", 2, f"{prefix}1", True),
+                    _section(f"{prefix}3", "AT 4.1 Risikotragfähigkeit", 1),
+                    _section(f"{prefix}4", "Erläuterungen", 2, f"{prefix}3", True)]
+        _write(self.out, "new", _structured(doc("N"), {"NE2": "N2", "NE4": "N4"}))
+        _write(self.out, "old", _structured(doc("O"), {"OE2": "O2", "OE4": "O4"}))
+        canonical = {"changes": [_change("C1", "DELETED", old="OE4"), _change("C2", "DELETED", old="OE2"),
+                                 _change("C3", "ADDED", new="NE4")]}
+        result = build_outline(self.out, canonical)
+        self.assertEqual([n["title"] for n in result["sections"]], ["AT 3.2 Prozesse", "AT 4.1 Risikotragfähigkeit"])
+        at32, at41 = (n["children"][0] for n in result["sections"])
+        self.assertEqual({i["record_id"] for i in at32["items"]}, {"C2"})
+        self.assertEqual({i["record_id"] for i in at41["items"]}, {"C1", "C3"})
+        self.assertEqual(at41["items"][0]["section_path"], ["AT 4.1 Risikotragfähigkeit", "Erläuterungen"])
+        self.assertTrue(all(n["side"] == "new" for n in _walk(result["sections"])))
+
+    def test_repeated_title_without_matching_parent_stays_old_only(self):
+        _write(self.out, "new", _structured(
+            [_section("N1", "A", 1), _section("N2", "Notes", 2, "N1", True),
+             _section("N3", "B", 1), _section("N4", "Notes", 2, "N3", True)], {}))
+        _write(self.out, "old", _structured(
+            [_section("O1", "C retired", 1), _section("O2", "Notes", 2, "O1", True)], {"OE": "O2"}))
+        result = build_outline(self.out, {"changes": [_change("C1", "DELETED", old="OE")]})
+        retired = result["sections"][-1]
+        self.assertEqual((retired["title"], retired["side"]), ("C retired", "old"))
+        self.assertEqual(retired["children"][0]["side"], "old")
+        self.assertEqual([i["record_id"] for i in retired["children"][0]["items"]], ["C1"])
+
+    def test_unique_title_still_merges_under_a_renamed_parent(self):
+        _write(self.out, "new", _structured(
+            [_section("N1", "AT 4 Neu benannt", 1), _section("N2", "AT 4.1 Risikotragfähigkeit", 2, "N1", True)], {}))
+        _write(self.out, "old", _structured(
+            [_section("O1", "AT 4 Alt benannt", 1), _section("O2", "AT 4.1 Risikotragfähigkeit", 2, "O1", True)],
+            {"OE": "O2"}))
+        result = build_outline(self.out, {"changes": [_change("C1", "DELETED", old="OE")]})
+        child = result["sections"][0]["children"][0]
+        self.assertEqual((child["title"], child["side"], [i["record_id"] for i in child["items"]]),
+                         ("AT 4.1 Risikotragfähigkeit", "new", ["C1"]))
+        self.assertEqual((result["sections"][1]["title"], result["sections"][1]["side"]), ("AT 4 Alt benannt", "old"))
+
     def test_one_side_missing_still_builds_from_other(self):
         _write(self.out, "old", _structured([_section("O1", "Only old")], {"OE": "O1"}))
         canonical = {"changes": [_change("C1", "MODIFIED", old="OE", new="NE")]}

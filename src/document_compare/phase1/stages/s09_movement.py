@@ -449,12 +449,41 @@ def load_structure_context(
     return layout_ids, anchors
 
 
+# Page furniture between two parts of one paragraph at a page break.
+PAGE_BREAK_SKIPPABLE_TYPES = {"header", "footer", "page_number", "footnote"}
+
+
+def load_page_break_orders(output_dir: Path, side: str, layout_ids: set[str]) -> set[int]:
+    """Reading orders of page furniture that may sit between two parts of one paragraph.
+
+    These are DI headers, footers, page numbers and footnotes plus Stage 05 layout or derived
+    furniture. Without a structured document, nothing is skippable (previous behavior).
+    """
+    path = output_dir / f"{side}_document_structured.json"
+    if not path.is_file():
+        return set()
+    return {
+        order
+        for element in load_json(path)["document"].get("elements") or []
+        if (element.get("element_type") in PAGE_BREAK_SKIPPABLE_TYPES
+            or element.get("element_id") in layout_ids)
+        and (order := reading_order(element)) is not None
+    }
+
+
 def detect_paragraph_resegmentation(
     candidates: list[dict[str, Any]], layout_ids: dict[str, set[str]],
     anchors: dict[str, dict[int, str]] | None = None,
+    skippable_orders: dict[str, set[int]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Find unambiguous 1:2–4 groups within one section and with usable extraction."""
+    """Find unambiguous 1:2–4 groups within one section and with usable extraction.
+
+    Parts must follow each other in reading order. Only page furniture listed in
+    ``skippable_orders`` (header, footer, page number, footnote) may lie between two parts,
+    so a paragraph that continues on the next page is still one group.
+    """
     by_order = {side: {} for side in ("old", "new")}
+    skippable = {side: set((skippable_orders or {}).get(side) or ()) for side in by_order}
     headings = {side: dict((anchors or {}).get(side, {})) for side in by_order}
     for candidate in candidates:
         for side in by_order:
@@ -506,7 +535,11 @@ def detect_paragraph_resegmentation(
             heading = heading_keys[part_side][start]
             parts = [first]
             first_page = first[part_side].get("primary_page")
-            for order in range(start + 1, start + 4):
+            order = start
+            for _ in range(3):
+                order += 1
+                while order in skippable[part_side] and order not in by_order[part_side]:
+                    order += 1
                 part = by_order[part_side].get(order)
                 if part is None or heading_keys[part_side][order] != heading:
                     break
@@ -714,9 +747,10 @@ def main() -> None:
 
     print("Collected comparable elements:", len(all_old), "OLD /", len(all_new), "NEW")
 
-    layout_ids, anchors = {}, {}
+    layout_ids, anchors, page_break_orders = {}, {}, {}
     for side, elements in (("old", all_old), ("new", all_new)):
         layout_ids[side], anchors[side] = load_structure_context(output_dir, side, elements)
+        page_break_orders[side] = load_page_break_orders(output_dir, side, layout_ids[side])
 
     old_global_counts = global_key_counts(all_old)
     new_global_counts = global_key_counts(all_new)
@@ -820,6 +854,7 @@ def main() -> None:
         + comparison_candidates["modified"] + comparison_candidates["modified_review"],
         layout_ids,
         anchors,
+        page_break_orders,
     )
 
     protected_deleted_ids = {

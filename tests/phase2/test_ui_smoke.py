@@ -28,7 +28,7 @@ def open_job(at: AppTest, job_id: str = "job1", preset: str = "all") -> AppTest:
     at.sidebar.text_input(key="open_job_id").set_value(job_id)
     at.sidebar.button(key="open_job").click()
     at = at.run()
-    if preset != "important" and not at.exception and any(r.key == "f_preset" for r in at.main.radio):
+    if preset != "content" and not at.exception and any(r.key == "f_preset" for r in at.main.radio):
         at.main.radio(key="f_preset").set_value(preset)
         at = at.run()
     return at
@@ -286,14 +286,19 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("Änderungs-ID: CHANGE-000001", main_text)
         self.assertNotIn(":blue-badge[Inhalt]", main_text)  # legacy change has unknown impact
 
-    def test_default_preset_lists_only_content_high(self):
+    def test_default_preset_lists_all_content_regardless_of_priority(self):
+        # Review finding: long added points (normal priority) were hidden by the former
+        # "Wichtige Änderungen" default view.
         outline = default_outline()
         high, normal = outline["sections"][0]["items"][0], outline["sections"][0]["children"][0]["items"][0]
         high["impact"] = {"level": "content", "priority": "high", "kinds": []}
         normal["impact"] = {"level": "content", "priority": "normal", "kinds": []}
-        at = open_job(make_app(StubClient(outline_value=outline)), preset="important")
-        self.assertEqual(at.main.radio(key="f_preset").value, "important")
-        self.assertEqual(tree_keys(at), ["pick::change::CHANGE-000001"])
+        at = open_job(make_app(StubClient(outline_value=outline)), preset="content")
+        self.assertEqual(at.main.radio(key="f_preset").value, "content")
+        self.assertNotIn("important", at.main.radio(key="f_preset").options)
+        at = toggle(at, "S2")
+        self.assertEqual(set(tree_keys(at)), {"pick::change::CHANGE-000001", "pick::change::CHANGE-000002"})
+        self.assertNotIn("Wichtig", texts(at.main.markdown) + "".join(b.label for b in at.main.button))
 
     def test_presets_filter_counts_and_move_viewer(self):
         outline = default_outline()
@@ -315,17 +320,14 @@ class ReviewTests(unittest.TestCase):
         stub = StubClient(outline_value=outline)
         at = open_job(make_app(stub))
         self.assertFalse(at.exception)
-        important_id = top["items"][0]["record_id"]
-        at.radio(key="f_preset").set_value("important").run()
-        self.assertFalse(at.exception)
-        self.assertEqual(tree_keys(at), [f"pick::change::{important_id}"])
         at.radio(key="f_preset").set_value("all").run()
         self.assertIn("pick::move::MOVE-000001", tree_keys(at))
         self.assertNotIn("pick::move::MOVE-000002", tree_keys(at))
         self.assertIn("1 vermutliche Umstellungen durch die Lesereihenfolge ausgeblendet.", texts(at.main.caption))
         main = texts(at.main.markdown)
-        for badge in ("Inhalt 1", "Redaktionell 1", "Verschoben 1", "Wichtig"):
+        for badge in ("Inhalt 1", "Redaktionell 1", "Verschoben 1"):
             self.assertIn(badge + "]", main)
+        self.assertNotIn("Wichtig", main)
         captions = texts(at.main.caption)
         for signal in ui_texts.IMPACT_SIGNALS.values():
             self.assertIn(signal, captions)
@@ -356,7 +358,6 @@ class ReviewTests(unittest.TestCase):
         block["change_ids"] = ["MEMBER-1"]
         items.extend([normal, editorial, move, local, block, flagged, standalone])
         expected = {
-            "important": {"CHANGE-000001"},
             "content": {"CHANGE-000001", "NORMAL", "MOVE", "FLAGGED"},
             "review": {"FLAGGED", "REVIEW"},
             "all": {"CHANGE-000001", "CHANGE-000002", "NORMAL", "EDITORIAL", "MOVE", "BLOCK", "FLAGGED", "REVIEW"},
@@ -415,6 +416,16 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(types["tog::S1"], "tertiary")
         self.assertIn("Section A", texts(at.main.markdown))
         self.assertIn("Rot = gelöscht", texts(at.main.caption))
+        self.assertIn(ui_texts.TREE_SIDE_NOTE, texts(at.main.caption))
+        self.assertNotIn("nur Alt", "".join(b.label for b in at.main.button))
+
+    def test_old_only_section_is_labelled_in_the_tree(self):
+        outline = default_outline()
+        outline["sections"][1]["side"] = "old"
+        at = open_job(make_app(StubClient(outline_value=outline)))
+        labels = {b.key: b.label for b in at.main.button}
+        self.assertIn("Section C \\(nur Alt\\)", labels["tog::S3"])  # markdown-escaped label
+        self.assertNotIn("nur Alt", labels["tog::S1"])
 
     def test_tree_toggle_expands_and_collapses(self):
         at = open_job(make_app(StubClient()))
@@ -519,7 +530,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(at.session_state["selected"]["record_id"], "CHANGE-000002")
         self.assertIn(":gray-badge[1]", texts(at.main.markdown))
         self.assertEqual(len([c for c in stub.calls if c[0] == "outline"]), outline_calls)  # cached, no refetch
-        at.main.radio(key="f_preset").set_value("important")
+        at.main.radio(key="f_preset").set_value("review")  # no flagged item is Added
         at.run()
         self.assertEqual(tree_keys(at), [])
         self.assertNotIn("selected", at.session_state)

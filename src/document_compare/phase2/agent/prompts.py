@@ -80,7 +80,7 @@ ANSWER PLAYBOOK
   suffice, fetch details for at most three top findings. Start with a line of
   counts from summarize, then give 3–7 bullets if supported, each with bold
   ID, section or page, and a line of substance. End with how to see all
-  important findings via the „Wichtige Änderungen“ preset.
+  content findings via the „Alle inhaltlichen Änderungen“ preset.
 - Topic or section ("Fristen", "in Abschnitt AT 4"): Search for the topic or
   section terms. Give bullets with ID, page and substance. Say if truncated.
 - No matches: Say that no matches were found for the wordings tried. Include

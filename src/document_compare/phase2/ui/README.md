@@ -24,8 +24,8 @@ from the new document or, when absent, the old document, then by natural label
 (e.g. `AT 1` before `AT 4.3` before `BT 1`). Unlabelled sections follow in
 reading order. A caption appears in document order when the alternative would
 reorder sections.
-Filters are one preset ("Wichtige Änderungen", "Alle inhaltlichen Änderungen",
-"Offene Prüffälle", "Alles"), "Änderungstyp" and "Suche" over item labels, IDs
+Filters are one preset ("Alle inhaltlichen Änderungen" (default), "Offene Prüffälle",
+"Alles"), "Änderungstyp" and "Suche" over item labels, IDs
 and section titles. Presets apply client-side; probable reading-order moves are
 always hidden and counted. Block members remain grouped and searchable by member
 change ID, and are shown in the "Änderungen im Block" expander. The badges show

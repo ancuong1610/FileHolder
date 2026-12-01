@@ -9,6 +9,7 @@ a record whose element has no section is listed under ``unplaced``, never guesse
 from __future__ import annotations
 
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -172,10 +173,37 @@ class _Node:
         return data
 
 
+def _title_paths(sections: list[dict[str, Any]]) -> dict[str, tuple[str, ...]]:
+    """Normalized title path (root first) of each section, following known parents of one side."""
+    by_id = {section["section_id"]: section for section in sections}
+    paths: dict[str, tuple[str, ...]] = {}
+    for section in sections:
+        titles, seen, current = [], set(), section
+        while current is not None and current["section_id"] not in seen:
+            seen.add(current["section_id"])
+            titles.append(_norm(current.get("title")))
+            parent_id = current.get("parent_section_id")
+            current = by_id.get(parent_id) if current.get("parent_known") is True \
+                and isinstance(parent_id, str) else None
+        paths[section["section_id"]] = tuple(reversed(titles))
+    return paths
+
+
 def _build_tree(sides: dict[str, _Side]) -> tuple[list[_Node], dict[tuple[str, str], _Node]]:
+    """Merge the OLD sections into the NEW tree.
+
+    An OLD section joins the NEW section with the same title path (its title and the titles of
+    its parents). When the paths differ, it joins by title only if that title is unique in both
+    documents, so a renamed parent keeps its children merged. A repeated title such as
+    "Erläuterungen" under different parents never joins a section elsewhere; it stays old-only.
+    """
     roots: list[_Node] = []
     index: dict[tuple[str, str], _Node] = {}
     by_title: dict[str, _Node] = {}
+    by_path: dict[tuple[str, ...], _Node] = {}
+    title_counts = {
+        side: Counter(_norm(section.get("title")) for section in sides[side].sections) for side in SIDES
+    }
 
     def attach(node: _Node, section: dict[str, Any], side: str) -> None:
         parent_id = section.get("parent_section_id")
@@ -192,13 +220,22 @@ def _build_tree(sides: dict[str, _Side]) -> tuple[list[_Node], dict[tuple[str, s
 
     for side in ("new", "old"):
         created: list[tuple[_Node, dict[str, Any]]] = []
+        paths = _title_paths(sides[side].sections)
         for section in sides[side].sections:  # first pass, so a parent listed late is still found
             sid = section["section_id"]
             heading_id = section.get("heading_element_id")
             rank = sides[side].toc_ranks.get(heading_id) if isinstance(heading_id, str) else None
             title = str(section.get("title") or "")
             key = _norm(title)
-            merged = by_title.get(key) if side == "old" else None
+            merged = None
+            if side == "old":
+                # Same path: the next NEW section with that path, in document order.
+                candidates = by_path.get(paths[sid]) or []
+                merged = next((n for n in candidates if "old" not in n.section_ids), None)
+                if merged is None and title_counts["old"][key] == 1 and title_counts["new"][key] == 1:
+                    merged = by_title.get(key)
+                    if merged is not None and "old" in merged.section_ids:
+                        merged = None
             if merged is not None:
                 index[(side, sid)] = merged
                 merged.section_ids.setdefault(side, sid)
@@ -208,7 +245,9 @@ def _build_tree(sides: dict[str, _Side]) -> tuple[list[_Node], dict[tuple[str, s
             node = _Node(sid, title, side, _int(section.get("level")))
             node.toc_rank = rank
             index[(side, sid)] = node
-            by_title.setdefault(key, node)
+            if side == "new":
+                by_title.setdefault(key, node)
+                by_path.setdefault(paths[sid], []).append(node)
             created.append((node, section))
         for node, section in created:
             attach(node, section, side)

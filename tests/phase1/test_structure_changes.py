@@ -14,6 +14,7 @@ from document_compare.phase1.matching.moves import detect_moves
 from document_compare.phase1.stages.s09_movement import (
     OUTPUT_STAGE,
     detect_paragraph_resegmentation,
+    load_page_break_orders,
 )
 from document_compare.phase1.stages.s11_routing import build_generic_routing
 from document_compare.phase1.stages.s14_canonical_result import build_comparison_result
@@ -365,6 +366,73 @@ def _section_rows(sections):
         rows.append(("sectionHeading", f"Abschnitt {number}: {heading}"))
         rows.extend((None, text) for text in paragraphs)
     return rows
+
+
+class PageBreakResegmentationTest(unittest.TestCase):
+    """Review finding: unchanged text that continues on the next page showed as deleted/modified.
+
+    In reading order, the footer, page number and next header sit between the two parts.
+    Synthetic text only.
+    """
+
+    WHOLE = "Das Institut muss die Annahmen regelmäßig überprüfen und dokumentieren."
+
+    def _candidates(self, second_order, second_text="regelmäßig überprüfen und dokumentieren."):
+        first = _element("OLD", 10, "Das Institut muss die Annahmen", page=60)
+        second = _element("OLD", second_order, second_text, page=61)
+        return [
+            {"candidate_id": "a", "new": _element("NEW", 10, self.WHOLE, page=58)},
+            {"candidate_id": "d1", "old": first},
+            {"candidate_id": "d2", "old": second},
+        ]
+
+    def _detect(self, candidates, skippable=None):
+        return detect_paragraph_resegmentation(
+            candidates, {"old": set(), "new": set()}, None, skippable,
+        )
+
+    def test_page_furniture_between_parts_is_skipped(self):
+        # 11 footer, 12 page number, 13 header of the next page
+        group, = self._detect(self._candidates(14), {"old": {11, 12, 13}, "new": set()})
+        self.assertEqual(group["kind"], "paragraph_merge")
+        self.assertEqual(group["impact_level"], "non_content")
+        self.assertEqual([e["element_id"] for e in group["old_elements"]], ["OLD-10", "OLD-14"])
+        self.assertEqual(group["source_candidate_ids"], ["a", "d1", "d2"])
+
+    def test_without_skippable_orders_behavior_is_unchanged(self):
+        self.assertEqual(self._detect(self._candidates(14)), [])
+        self.assertEqual(len(self._detect(self._candidates(11))), 1)
+
+    def test_unlisted_gap_such_as_an_unchanged_paragraph_blocks_the_group(self):
+        # 12 is not page furniture (for example an unchanged paragraph), so the parts are not adjacent.
+        self.assertEqual(self._detect(self._candidates(14), {"old": {11, 13}, "new": set()}), [])
+
+    def test_real_wording_change_across_the_page_break_stays_visible(self):
+        candidates = self._candidates(14, "jährlich überprüfen und dokumentieren.")
+        self.assertEqual(self._detect(candidates, {"old": {11, 12, 13}, "new": set()}), [])
+
+    def test_parts_more_than_one_page_apart_do_not_group(self):
+        candidates = self._candidates(14)
+        candidates[2]["old"]["primary_page"] = 62
+        self.assertEqual(self._detect(candidates, {"old": {11, 12, 13}, "new": set()}), [])
+
+    def test_load_page_break_orders_reads_furniture_and_layout(self):
+        elements = [
+            {"element_id": "P1", "element_type": "paragraph", "reading_order": 1},
+            {"element_id": "F1", "element_type": "footer", "reading_order": 2},
+            {"element_id": "N1", "element_type": "page_number", "reading_order": 3},
+            {"element_id": "H1", "element_type": "header", "reading_order": 4},
+            {"element_id": "FN", "element_type": "footnote", "reading_order": 5},
+            {"element_id": "D1", "element_type": "paragraph", "reading_order": 6},  # derived furniture
+            {"element_id": "T1", "element_type": "table", "reading_order": 7},
+            {"element_id": "P2", "element_type": "paragraph", "reading_order": 8},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            self.assertEqual(load_page_break_orders(out, "old", set()), set())  # no artifact
+            (out / "old_document_structured.json").write_text(
+                json.dumps({"document": {"elements": elements}}), encoding="utf-8")
+            self.assertEqual(load_page_break_orders(out, "old", {"D1"}), {2, 3, 4, 5, 6})
 
 
 class StructureChangesEndToEndTest(unittest.TestCase):

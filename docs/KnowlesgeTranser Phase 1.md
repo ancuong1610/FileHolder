@@ -897,7 +897,10 @@ instead of being swallowed as cosmetic near-twins.
 Stage 9 also detects an unambiguous split or merge between one paragraph or
 list item and **2–4** adjacent such elements. The members need clean extraction,
 the same folded preceding heading key and matching editorial tokens after the
-pieces are joined. The pieces can span adjacent pages. A group can absorb an
+pieces are joined. The pieces can span adjacent pages. Between two pieces only
+page furniture may lie in reading order: a DI header, footer, page number or
+footnote, or a Stage 05 layout/derived-furniture element. Any other element
+between them ends the group. A group can absorb an
 existing pair at one end if it accounts for both elements. Ambiguous groups
 stay in the ordinary candidate flow. `paragraph_split` and `paragraph_merge`
 retain every source element and candidate ID. Glyph-equivalent groups are

@@ -101,9 +101,13 @@ in it. Same job rules as above (404 unknown job, 409 `not_ready`).
 
 - Sections come from `{old,new}_document_structured.json`
   (`document.structure_evidence.sections` and `membership.by_element`). The tree
-  is the NEW document's sections; an OLD section whose casefolded,
-  whitespace-collapsed title equals a new one is merged into it, any other OLD
-  section becomes a node with `side: "old"` after the new ones. Nesting follows
+  is the NEW document's sections. Titles are compared casefolded and
+  whitespace-collapsed. An OLD section merges into the NEW section with the same
+  title path (its title and its known parents' titles, in document order for
+  repeats). Otherwise it merges by title only when that title occurs once in each
+  document, so a renamed parent keeps unique children merged. Any other OLD
+  section, such as a repeated "Erläuterungen" under an unmatched parent, becomes a
+  node with `side: "old"` after the new ones; the UI labels it "(nur Alt)". Nesting follows
   `parent_section_id` only when `parent_known` is true, otherwise sections are
   top-level. All sections are listed, including those with no findings.
 - `toc_rank` is optional. It is the zero-based position in a usable
@@ -193,7 +197,8 @@ The request requires `question`, 1–2,000 characters after trimming.
   `change`, `block`, `move`, `table` or `review`. `selected_record_id` accepts
   `CHANGE-`, `BLOCK-`, `MOVE-` or `REVIEW-` followed by six digits, or
   `TABLE-CHANGE-` followed by five digits. `preset` accepts `important`,
-  `content`, `review` or `all`. `section` accepts up to 200 characters.
+  `content`, `review` or `all` (`important` stays accepted for older clients; the
+  review UI no longer offers it). `section` accepts up to 200 characters.
 - Invalid history or context returns HTTP 422 with FastAPI validation details.
 
 The response includes `job_id`, `answer`, `limitations`, `cited`,
