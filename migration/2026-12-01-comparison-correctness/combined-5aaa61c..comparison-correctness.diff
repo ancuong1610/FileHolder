@@ -1,0 +1,1676 @@
+diff --git a/docs/KnowlesgeTranser Phase 1.md b/docs/KnowlesgeTranser Phase 1.md
+index e30b1ac..5d6fd78 100644
+--- a/docs/KnowlesgeTranser Phase 1.md	
++++ b/docs/KnowlesgeTranser Phase 1.md	
+@@ -472,6 +472,23 @@ The paragraph remains in the model as evidence; it is not independently counted
+ again by non-table matching. Headers/footers/page numbers are also marked as
+ ineligible for comparison according to the neutral classification.
+ 
++#### Prose layout tables
++
++DI can read running text laid out in columns (for example requirement |
++explanation) as a table. Each table gets `table_layout` with `kind`, `words`,
++`prose_word_share` and `short_cell_share`. A table is `prose_layout` when it has
++at most **3** columns, at least **40** words, at least **60%** of its words in
++cells of **20** or more words, and at most **50%** of its non-empty cells under
++**5** words. Tables of contents and data tables (field names, codes, page
++numbers) have many short cells and stay `data`.
++
++A prose layout table is compared through its paragraphs: those paragraphs stay
++`comparison_eligible`, are not `inside_table`, have no `represented_by_table_id`
++and record `layout_table_id`. The table itself becomes ineligible with
++`exclusion_reasons: ["prose_layout_table_compared_as_paragraphs"]`, and Stage 10
++does not compare it as a table. Statistics report `prose_layout_tables` and
++`prose_layout_table_paragraphs`.
++
+ #### Ordering and quality
+ 
+ Reading order is primarily based on the first source span offset, with source
+@@ -572,9 +589,15 @@ occurrences must have valid geometry in the same top or bottom **20%** edge
+ band. Any DI `title` or `sectionHeading` role in the group vetoes this path.
+ Only occurrences in the dominant band are classified.
+ 
++The `pervasive_edge` path covers lines that only one document repeats, such as
++a caption under a logo. It requires at most **12** words, once per page on at
++least **90%** of physical pages (and at least **5** pages), at least **90%** of
++occurrences in the same top or bottom edge band, and no heading role. It needs
++no confirmation by the other document and has no character limit.
++
+ For recurrence-only evidence, Stage 5 confirms layout membership and matching
+ exclusion only when the other document derives furniture with the same group
+-key via either path. Unconfirmed text stays comparable, while the derived
++key via any path. Unconfirmed text stays comparable, while the derived
+ furniture evidence still prevents its use as an anchor or TOC source. The
+ classifier preserves source roles, types, text, spans and IDs.
+ 
+@@ -906,6 +929,27 @@ stay in the ordinary candidate flow. `paragraph_split` and `paragraph_merge`
+ retain every source element and candidate ID. Glyph-equivalent groups are
+ non-content and editorial differences stay visible as grouped modifications.
+ 
++A second pass groups splits and merges whose wording also changed
++(`contained_parts: true`). Only one-sided candidates and, to extend a pair,
++modified pairs take part. Every part (at least **5** tokens; a heading needs
++**2**) must occur verbatim by editorial tokens and in reading order inside the
++whole (at least **8** tokens). Parts follow each other under the same furniture
++rule, lie at most one page apart and include a body paragraph. One heading
++between two parts that the whole dropped is stepped over and stays its own
++change. A one-sided whole needs **2–4** parts covering at least **30%** of its
++tokens. A whole already paired with an adjacent body paragraph takes the
++verbatim parts touching that partner on either side (at most **4** parts in
++total, `extends_pair_candidate_id`). A part claimed twice, or a whole with two
++possible runs, forms no group. The group keeps its real impact level; a
++`content` group is always routed to review with
++`paragraph_resegmentation_with_content_change`.
++
++After that, a one-sided paragraph (at least **8** tokens) found verbatim inside
++exactly one longer one-sided paragraph on the other side, which contains no
++other such text, becomes a `CONTAINED-REVIEW-…` `MODIFIED_REVIEW` candidate with
++a token diff. Its review reason is `paragraph_extended_old_text_retained` or
++`paragraph_shortened_new_text_retained`.
++
+ #### C. Contiguous structural block movement
+ 
+ This older review path remains separate from the typed `moves` collection.
+@@ -1328,10 +1372,13 @@ matching confidence and review outcome.
+ A `BLOCK-…` record groups at least **three consecutive** `DELETED` changes
+ in OLD or `ADDED` changes in NEW. Skip layout and eligible furniture. Any
+ other element outside the run, including a surviving heading or table, ends it.
+-A changed heading can belong to the run. Each member keeps its `change_id` and
+-gets `block_id`, normal priority and the `block_member` kind. The block
+-records member IDs in reading order, physical pages, the preceding heading and
+-`contains_heading`. It has normal content impact and the union of member
++A changed heading of a subsection of the run's own section (Stage 05 section
++tree) stays in the run; any other changed heading starts a new run, so a block
++never spans two sections. Without a section tree every changed heading starts a
++new run. Each member keeps its `change_id` and gets `block_id`, normal priority
++and the `block_member` kind. The block records member IDs in reading order,
++physical pages, its anchor heading (its own first member when that is a heading,
++otherwise the preceding heading) and `contains_heading`. It has normal content impact and the union of member
+ signals, with kind `section_added`/`section_deleted` when it includes a
+ heading and `block_added`/`block_deleted` otherwise.
+ 
+diff --git a/docs/architecture.md b/docs/architecture.md
+index 50cea20..85844bc 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -73,14 +73,14 @@ than the immediately previous artifact.
+ | --- | --- | --- | --- | --- |
+ | s01 | `s01_extract.py` | Turn PDFs into machine-readable text, tables and locations; cache chunks so extraction can resume without repeating successful provider work. Collects optional, source-bound native outline sidecars before DI. | two PDFs / DI cache or API | raw DI JSON + outline sidecars + extraction warnings |
+ | s02 | `s02_validate_extraction.py` | Detect broken page/span/table/geometry/confidence evidence before treating extraction noise as document changes; optionally cross-check native PDF text. | raw DI JSON | validation JSON |
+-| s03 | `s03_internal_schema.py` | Preserve source text, locations, validation and extraction identity behind stable element IDs. Keep German dotted abbreviations in paragraph text when identifying list markers. | DI + validation | neutral internal document JSON |
++| s03 | `s03_internal_schema.py` | Preserve source text, locations, validation and extraction identity behind stable element IDs. Keep German dotted abbreviations in paragraph text when identifying list markers. Classify DI tables as `data` or `prose_layout`; prose layout tables are compared through their paragraphs. | DI + validation | neutral internal document JSON |
+ | s04 | `s04_normalize.py` | Reduce conservative Unicode/whitespace/wrap noise without rewriting raw text or meaningful quantitative differences. | document JSON | normalized JSON |
+-| s05 | `s05_anchors.py` | Supply provisional heading context and TOC/outline/section evidence. Classify recurring page furniture and confirm recurrence-only exclusions across the document pair. Prefer verified native outline links and fall back to reconstruction when needed. | normalized JSON + outline sidecars | structured JSON + `structure_evidence` |
++| s05 | `s05_anchors.py` | Supply provisional heading context and TOC/outline/section evidence. Classify recurring page furniture (including lines on nearly every page of one document) and confirm recurrence-only exclusions across the document pair. Prefer verified native outline links and fall back to reconstruction when needed. | normalized JSON + outline sidecars | structured JSON + `structure_evidence` |
+ | s06 | `s06_exact_matching.py` | Exclude eligible furniture and match unchanged content by matching family and comparison text. Use provisional anchor context to disambiguate repeated identical text. | structured pair | exact matches |
+ | s07 | `s07_modified_matching.py` | Retrieve and pair residuals within the same matching family using bounded similarity and a reciprocal clause-containment fallback. Record differing source types and attach complete deterministic source witnesses when available. | structured pair + exact-match residuals | bounded modified matches + optional `semantic_assessment` |
+ | s08 | `s08_candidates.py` | Assemble paired/unpaired candidates and token diffs while conserving all old/new elements and keeping uncertain duplicate matches visible. | exact + modified matches | candidate/change list |
+-| s09 | `s09_movement.py` | Reconcile evidence-backed paragraph splits and merges, and detect moves from relative reading order and changes in the preceding matched section. Record bounded plausible residual counterparts and explicit examined/unsearched coverage; proposals never consume candidates. | candidates | movement-resegmented candidates + `paragraph_resegmentation`, `moves`, `residual_proposals`/groups/coverage |
+-| s10 | `s10_tables.py` | Compare logical tables across physical page continuations and align rows/cells. Exact matching remains first; bounded header/body/context/shape retrieval limits expensive fuzzy scoring while preserving unresolved table evidence. | structured pair + movement candidates | table comparison records |
++| s09 | `s09_movement.py` | Reconcile evidence-backed paragraph splits and merges (also with edits, as reviewed groups, and paragraphs extended or shortened around verbatim text), and detect moves from relative reading order and changes in the preceding matched section. Record bounded plausible residual counterparts and explicit examined/unsearched coverage; proposals never consume candidates. | candidates | movement-resegmented candidates + `paragraph_resegmentation`, `moves`, `residual_proposals`/groups/coverage |
++| s10 | `s10_tables.py` | Compare logical `data` tables across physical page continuations and align rows/cells. Exact matching remains first; bounded header/body/context/shape retrieval limits expensive fuzzy scoring while preserving unresolved table evidence. | structured pair + movement candidates | table comparison records |
+ | s11 | `s11_routing.py` | Decide deterministically which cases are supported and which remain uncertain or eligible for optional advisory evaluation; no domain-specific verifier. Route glyph-equivalent paragraph resegmentation as structural-only and editorial resegmentation as a deterministic change. Plausible residual counterparts or incomplete search coverage block absence-based add/delete acceptance. | candidates + tables | routing with `UNCERTAIN_RESULT` |
+ | s12 | `s12_packets.py` | Package only eligible cases into bounded old/new evidence for optional evaluation, not an unbounded document upload. | eligible routes + evidence | bounded review packets |
+ | s13 | `s13_llm_evaluator.py` | Obtain optional advisory `REAL_CHANGE` / `ARTIFACT` / `UNCERTAIN` recommendations with traceability; mock mode exercises the contract without model calls. | packets | disabled/mock/real decisions + trace |
+diff --git a/docs/contracts/phase1-matching.md b/docs/contracts/phase1-matching.md
+index 757ef94..1496f99 100644
+--- a/docs/contracts/phase1-matching.md
++++ b/docs/contracts/phase1-matching.md
+@@ -60,8 +60,13 @@ uses it for residual pairing. A pair with differing source types records
+ type change is unchanged content. For modified pairs, Stage 14 adds
+ `element_type_changed` to the normal impact kinds.
+ 
+-Stage 05 records the furniture evidence path as `role_supported` or
+-`recurrence_edge_only`. The second path requires normalized text of at most
++Stage 05 records the furniture evidence path as `role_supported`,
++`pervasive_edge` or `recurrence_edge_only`. `pervasive_edge` covers a line of at
++most twelve words, once per page on at least 90% of physical pages (and at
++least five pages), with at least 90% of occurrences in one top or bottom edge
++band and no DI heading role. It is excluded from matching without confirmation
++by the other document (e.g. a logo caption that only one version prints). The
++`recurrence_edge_only` path requires normalized text of at most
+ 40 characters and five words, at most one occurrence per page, and occurrence
+ on at least five pages and 30% of physical pages. At least 90% of all
+ occurrences must share a top or bottom edge band, and every occurrence must
+@@ -69,10 +74,33 @@ be free of a DI heading role. A polygon must fit the page bounds in either the
+ reported or rotated coordinate frame to count as recurrence edge evidence.
+ A `recurrence_edge_only` record becomes a layout member and is excluded from
+ matching only when the other document derives furniture with the same group key
+-using either evidence path. Without corroboration, the record carries
++using any evidence path. Without corroboration, the record carries
+ `exclusion_confirmed_by_other_document: false` and the text stays comparable.
+ Source roles, types, text and IDs remain available in the structured document.
+ 
++## Prose layout tables
++
++Stage 03 classifies each DI table in `table_layout` (`kind`, `column_count`,
++`words`, `prose_word_share`, `short_cell_share`). `prose_layout` means at most
++three columns, at least 40 words, at least 60% of words in cells of 20 or more
++words and at most 50% of non-empty cells under five words. Its paragraphs stay
++comparable (`layout_table_id`, no `represented_by_table_id`), the table element
++is ineligible with `prose_layout_table_compared_as_paragraphs`, and Stage 10
++does not compare it as a table. `data` tables keep the previous behaviour.
++Artifacts produced before this field existed are read as `data`.
++
++## Split and merge with edits
++
++Stage 09 groups a paragraph split or merge whose wording also changed into one
++`paragraph_split`/`paragraph_merge` record (`contained_parts: true`) when every
++part occurs verbatim and in order inside the whole; see the Knowledge Transfer
++for the bounds. Such a group keeps its real impact level and, when `content`,
++is routed to review with `paragraph_resegmentation_with_content_change`. A
++one-sided paragraph found verbatim inside exactly one longer one-sided
++paragraph becomes a `CONTAINED-REVIEW-…` `modified_review` candidate with review
++reason `paragraph_extended_old_text_retained` or
++`paragraph_shortened_new_text_retained`. Nothing is accepted automatically.
++
+ ## Section parent evidence
+ 
+ Stage 05 section records in `document.structure_evidence.sections` can carry
+@@ -234,8 +262,12 @@ for these rules is limited to synthetic probes and regression fixtures.
+ Stage 14 records maximal runs of at least three visible additions on the NEW
+ side or deletions on the OLD side. Layout and furniture are skipped. An
+ intervening body element outside the run, including a surviving heading or a
+-table, ends the run. Blocks record the preceding heading, member IDs in reading
+-order, page numbers and whether the run includes a heading. The
++table, ends the run. A changed heading that is not a subsection of the run's own
++section (Stage 05 section tree) starts a new run, so a block never spans two
++sections; without a section tree every changed heading starts a new run. Blocks
++record an anchor heading (the block's own first member when it is a heading,
++otherwise the preceding heading), member IDs in reading order, page numbers and
++whether the run includes a heading. The
+ `changes` list retains every member with its original identity and an additive
+ `block_id`.
+ 
+diff --git a/docs/operations/phase-testing.md b/docs/operations/phase-testing.md
+index 8bd73ff..1cc0c84 100644
+--- a/docs/operations/phase-testing.md
++++ b/docs/operations/phase-testing.md
+@@ -218,6 +218,25 @@ the failure mechanism, **not** acceptance on that pair. Record the actual comman
+ workspace, stage outcome and human inspection when running it in the company
+ environment. Never send `.env`, private PDFs, raw DI or result text outside it.
+ 
++## 6a. Re-run a saved job offline and audit it
++
++A saved job (with `cache/di_chunks/` or `output/*_di_raw.json`) can be compared
++again with the current code without a new DI call. Work on a copy:
++
++```bash
++cp -r "workspace/jobs/<job id>" "workspace/rerun-<job id>"
++CRR_RUN_LLM=mock LLM_PROVIDER=mock python -m document_compare run --root "workspace/rerun-<job id>" --from-stage 02 --to-stage 15
++python tools/audit_comparison.py "workspace/rerun-<job id>/output" --json audit.json
++```
++
++On Windows PowerShell set the variables with `$env:CRR_RUN_LLM="mock"` and
++`$env:LLM_PROVIDER="mock"` first. The audit prints numbers and record IDs only
++(no document text), so it can be shared. Compare it with the audit of the original
++output folder. Expected after the 2026-12-01 fixes: `recurring_lines.changes` and
++`blocks_crossing_headings.count` are 0, and `hidden_table_text` word shares stay in
++the low single digits for documents with two-column prose layouts. Change IDs
++are renumbered by a re-run; compare reviewer cases by page and text position.
++
+ ## 7. Offline check of the browser UI (Phase 2)
+ 
+ Seed a synthetic job: the offline demo artifacts plus two generated PDFs whose
+diff --git a/docs/plans/2026-12-01-comparison-correctness.md b/docs/plans/2026-12-01-comparison-correctness.md
+new file mode 100644
+index 0000000..d53a4a6
+--- /dev/null
++++ b/docs/plans/2026-12-01-comparison-correctness.md
+@@ -0,0 +1,89 @@
++# Comparison correctness: layout tables, pervasive furniture, block sections, edited splits
++
++**Status:** DONE for MaRisk (one real pair); STEP2 EBA re-check open (V2).
++**Prepared:** 2026-12-01, follows `2026-12-01-review-findings-fixes.md`.
++**Evidence basis:** one real saved job (MaRisk 2024 text and explanations → 2026
++circular, 122 → 82 pages) replayed offline from its saved DI output; synthetic tests.
++No document text is recorded here; numbers and record IDs only.
++
++## 1. Goal and scope
++
++Make the comparison detect what changed and not report unchanged text as changed,
++measured on a real pair, so that the comparison logic does not need to be reopened
++for the error classes found in review.
++
++**In scope:** text hidden in DI tables, page lines repeated by one document,
++change blocks across sections, paragraph splits/merges with edits, a reusable
++audit tool.
++
++**Out of scope:** Stage 07 thresholds, LLM behaviour, real tables (data tables of
++contents etc. still compared as tables), document-specific rules.
++
++## 2. Method
++
++1. Reproduce the work-PC result exactly from the saved DI output (stages 02–15
++   offline, saved Stage 13 decisions). Achieved: identical statistics and record
++   hashes, which also showed the work PC already ran the page-break fix.
++2. `tools/audit_comparison.py` measures each error class (numbers and IDs only).
++3. One fix per class, each with synthetic tests, re-measured on the real pair.
++4. Final check: two fresh full runs (02–15) with different `PYTHONHASHSEED`
++   values are identical to each other and to the incremental result.
++
++## 3. Findings and decisions
++
++| ID | Finding (real pair) | Root cause | Decision |
++|---|---|---|---|
++| F1 | MaRisk AT 4.1 points 5–8 not detected; 22.4 % (old) / 14.9 % (new) of paragraph words never compared | DI reads the two-column layout as tables; their paragraphs were excluded as duplicate table text; the table comparison matched 0 of 27/17 tables | Stage 03 `table_layout`: `prose_layout` tables (≤ 3 columns, ≥ 60 % prose words, ≤ 50 % short cells) are compared through their paragraphs; Stage 10 skips them. Real tables unchanged. |
++| F2 | 122 false deletions, one per old page | A logo caption on every old page (no DI role, 47 characters, absent in the new version) failed the 40-character, cross-confirmed recurrence path | New `pervasive_edge` furniture path: ≥ 90 % of pages, once per page, same edge, ≤ 12 words, no heading role, no cross-document confirmation needed. |
++| F3 | AT 4 shown under a subsection of AT 3 (`BLOCK-000014`); 62 blocks ran into another section | Blocks were cut only by surviving elements; the anchor was the heading before the block | A changed heading that is not a subsection of the run's section starts a new block; a block opened by a heading is named by it. |
++| F4 | Paragraphs merged/split *and* edited showed as unrelated deletions and additions | Split/merge detection required unchanged wording; pairing rejected large length differences | Stage 09: verbatim in-order parts form one reviewed `paragraph_split/merge` group (also extending an adjacent existing pair); a paragraph found verbatim in one longer paragraph becomes a reviewed `CONTAINED-REVIEW` modification. |
++
++Guiding rule kept: nothing is hidden. New groupings are always review items; a
++dropped title stays its own change.
++
++## 4. Results on the real pair (work-PC result → final)
++
++| Measure | Before | After |
++|---|---|---|
++| AT 4.1 points 5, 6, 7, 8 | not detected | ADDED, MODIFIED, ADDED, ADDED |
++| Paragraph words compared only via unmatched tables (old / new) | 22.4 % / 14.9 % | 1.9 % / 2.5 % |
++| Tables left to table comparison (old / new), collective review groups | 27 / 17, 3 | 3 / 7 (tables of contents, data), 0 |
++| Changes from unrecognised repeated page lines | 122 | 0 |
++| Blocks running into another section | 62 | 0 |
++| MODIFIED pairings | 215 | 309 |
++| ADDED/DELETED although the text exists verbatim on the other side | 57 | 15 |
++| Changes / review queue | 1349 / 523 | 1348 / 782 |
++
++The review queue grows because about 630 previously hidden paragraphs are now
++compared and blocks no longer absorb other sections. The remaining 15 one-sided
++cases are ambiguous (several hosts) or not adjacent to their counterpart; they
++stay visible by design.
++
++## 5. Verification
++
++- Full suite: 1200 tests, the same six environment-only failures as before.
++- New tests: `test_prose_layout_tables` (8), `PervasiveEdgeFurnitureTest` (4),
++  two block tests, `EditedResegmentationTest` (7), review-reason priority,
++  `test_audit_tool`.
++- Determinism: two fresh full runs with different hash seeds are identical.
++- UI: the real job shows 14 findings in the first AT 4.1 subsection
++  (was 2), points 5–10 included.
++
++## 6. Open
++
++| ID | Item |
++|---|---|
++| V1 | Re-run the MaRisk job on the work PC (stages 02–15 from the cached DI) and run `tools/audit_comparison.py` on it; numbers should match section 4. |
++| V2 | Run the STEP2 EBA pair the same way. It has real data tables (3+ columns, short cells) that must stay tables; check the audit and the reviewer's change IDs. |
++| V3 | Stage 07 retrieval by heading text (repeated subheadings) and the single-character findings (CHANGE-000029/-000063 on STEP2) need STEP2 data. |
++
++## 7. Ledger
++
++| Task | State | Evidence |
++|---|---|---|
++| Audit tool | DONE | `tools/audit_comparison.py`, `test_audit_tool` |
++| F1 | DONE | AT 4.1 detected; hidden words 22.4 % → 1.9 % |
++| F2 | DONE | 122 → 0 |
++| F3 | DONE | 62 → 0 blocks across sections |
++| F4 | DONE | one-sided verbatim 37 → 15 |
++| V1–V3 | OPEN | need work-PC runs |
+diff --git a/src/document_compare/phase1/stages/s03_internal_schema.py b/src/document_compare/phase1/stages/s03_internal_schema.py
+index 4711e30..bcab8cc 100644
+--- a/src/document_compare/phase1/stages/s03_internal_schema.py
++++ b/src/document_compare/phase1/stages/s03_internal_schema.py
+@@ -42,6 +42,18 @@ STEP3_VERSION = "3.0.0"
+ REQUIRE_VALIDATION_REPORTS = True
+ TABLE_PARAGRAPH_OVERLAP_THRESHOLD = 0.50
+ 
++# A DI "table" that is really a prose layout (e.g. text | explanations in columns) is compared
++# through its paragraphs, not as a table. A layout table has at most three columns, most of its
++# words sit in long prose cells and at most half of its non-empty cells are short. Tables of
++# contents and data tables (field names, codes, page numbers: many short cells) stay tables.
++PROSE_LAYOUT_TABLE_MAX_COLUMNS = 3
++PROSE_LAYOUT_TABLE_MIN_WORDS = 40
++PROSE_LAYOUT_TABLE_PROSE_CELL_WORDS = 20
++PROSE_LAYOUT_TABLE_MIN_PROSE_SHARE = 0.60
++PROSE_LAYOUT_TABLE_SHORT_CELL_WORDS = 5
++PROSE_LAYOUT_TABLE_MAX_SHORT_CELL_SHARE = 0.50
++PROSE_LAYOUT_TABLE_EXCLUSION = "prose_layout_table_compared_as_paragraphs"
++
+ 
+ # ---- workspace configuration ----
+ def document_config(project_root: Path) -> dict[str, dict[str, Any]]:
+@@ -360,6 +372,32 @@ def build_table_element(table: dict[str, Any], *, table_index: int, prefix: str,
+     }
+ 
+ 
++def classify_table_layout(table_element: dict[str, Any]) -> dict[str, Any]:
++    """``prose_layout`` when a DI table is two-column running text, else ``data``."""
++    table = table_element.get("table") or {}
++    columns = table.get("column_count")
++    cell_words = [len((cell.get("text") or "").split()) for cell in table.get("cells") or []]
++    total = sum(cell_words)
++    prose = sum(words for words in cell_words if words >= PROSE_LAYOUT_TABLE_PROSE_CELL_WORDS)
++    share = prose / total if total else 0.0
++    non_empty = [words for words in cell_words if words]
++    short_share = (sum(words < PROSE_LAYOUT_TABLE_SHORT_CELL_WORDS for words in non_empty) / len(non_empty)
++                   if non_empty else 1.0)
++    is_layout = (
++        isinstance(columns, int) and 0 < columns <= PROSE_LAYOUT_TABLE_MAX_COLUMNS
++        and total >= PROSE_LAYOUT_TABLE_MIN_WORDS
++        and share >= PROSE_LAYOUT_TABLE_MIN_PROSE_SHARE
++        and short_share <= PROSE_LAYOUT_TABLE_MAX_SHORT_CELL_SHARE
++    )
++    return {
++        "kind": "prose_layout" if is_layout else "data",
++        "column_count": columns,
++        "words": total,
++        "prose_word_share": round(share, 4),
++        "short_cell_share": round(short_share, 4),
++    }
++
++
+ def find_overlapping_table_id(paragraph_regions: list[dict[str, Any]], table_elements: list[dict[str, Any]]) -> str | None:
+     best_id, best_ratio = None, 0.0
+     for paragraph_region in paragraph_regions:
+@@ -380,6 +418,11 @@ def build_paragraph_element(paragraph: dict[str, Any], *, paragraph_index: int,
+     evidence = heading_evidence(text, role)
+     element_type = derive_paragraph_type(text, role, evidence)
+     represented_by_table_id = find_overlapping_table_id(regions, table_elements)
++    layout_table_id = None
++    by_id = {table["element_id"]: table for table in table_elements}
++    if represented_by_table_id and (by_id[represented_by_table_id].get("table_layout") or {}).get("kind") == "prose_layout":
++        # The paragraph is the comparable text of a prose layout table.
++        layout_table_id, represented_by_table_id = represented_by_table_id, None
+ 
+     exclusion_reasons: list[str] = []
+     if element_type == "header":
+@@ -410,6 +453,7 @@ def build_paragraph_element(paragraph: dict[str, Any], *, paragraph_index: int,
+         "structure_status": "not_inferred_in_step_3",
+         "inside_table": represented_by_table_id is not None,
+         "represented_by_table_id": represented_by_table_id,
++        **({"layout_table_id": layout_table_id} if layout_table_id else {}),
+         "comparison_eligible": not exclusion_reasons,
+         "exclusion_reasons": exclusion_reasons,
+         "extraction_validation": validation_for_pages(element_page_numbers(regions), page_validation),
+@@ -522,6 +566,12 @@ def build_internal_document(raw: dict[str, Any], report: dict[str, Any] | None,
+         build_table_element(table, table_index=index, prefix=prefix, page_validation=page_validation, word_offsets=word_offsets, words=words)
+         for index, table in enumerate(raw.get("tables") or [])
+     ]
++    for table_element in table_elements:
++        layout = classify_table_layout(table_element)
++        table_element["table_layout"] = layout
++        if layout["kind"] == "prose_layout":
++            table_element["exclusion_reasons"] = [PROSE_LAYOUT_TABLE_EXCLUSION]
++            table_element["comparison_eligible"] = False
+     paragraph_elements = [
+         build_paragraph_element(paragraph, paragraph_index=index, prefix=prefix, table_elements=table_elements, page_validation=page_validation, word_offsets=word_offsets, words=words)
+         for index, paragraph in enumerate(raw.get("paragraphs") or [])
+@@ -540,6 +590,8 @@ def build_internal_document(raw: dict[str, Any], report: dict[str, Any] | None,
+         "comparison_eligible_elements": sum(element["comparison_eligible"] for element in elements),
+         "comparison_excluded_elements": sum(not element["comparison_eligible"] for element in elements),
+         "inside_table_paragraphs": sum(element["inside_table"] for element in paragraph_elements),
++        "prose_layout_tables": sum((element.get("table_layout") or {}).get("kind") == "prose_layout" for element in table_elements),
++        "prose_layout_table_paragraphs": sum(bool(element.get("layout_table_id")) for element in paragraph_elements),
+         "elements_requiring_extraction_review": sum(element["extraction_validation"]["requires_extraction_review"] for element in elements),
+         "di_paragraph_roles": dict(Counter(element.get("original_role") or "unlabeled" for element in paragraph_elements)),
+         "heading_evidence_statuses": dict(Counter(evidence["status"] for evidence in paragraph_evidence)),
+diff --git a/src/document_compare/phase1/stages/s09_movement.py b/src/document_compare/phase1/stages/s09_movement.py
+index 90bf965..064b335 100644
+--- a/src/document_compare/phase1/stages/s09_movement.py
++++ b/src/document_compare/phase1/stages/s09_movement.py
+@@ -30,7 +30,7 @@ from pathlib import Path
+ from typing import Any
+ 
+ from document_compare.phase1.matching.element_types import matching_family, type_change_fields
+-from document_compare.phase1.matching.impact import editorial_tokens, glyph_fold
++from document_compare.phase1.matching.impact import classify_impact, editorial_tokens, glyph_fold
+ from document_compare.phase1.matching.moves import detect_moves, preceding_heading_order
+ from document_compare.phase1.matching.reconciliation import reconcile_residuals
+ from document_compare.phase1.matching.residual_proposals import (
+@@ -624,6 +624,281 @@ def detect_paragraph_resegmentation(
+     return groups
+ 
+ 
++# Split/merge with edits: 2-4 lone parts that appear verbatim and in order inside one lone,
++# edited paragraph on the other side become one grouped modification (always reviewed).
++# A heading between body parts may be one of the parts when the other side has that title
++# inline in the paragraph (a common DI difference for explanation titles).
++EDITED_RESEG_MIN_WHOLE_TOKENS = 8
++EDITED_RESEG_MIN_PART_TOKENS = 5
++EDITED_RESEG_MIN_HEADING_PART_TOKENS = 2
++EDITED_RESEG_MIN_COVERAGE = 0.3
++# Paragraph extended or shortened: a one-sided paragraph found verbatim inside exactly one
++# one-sided paragraph on the other side (and the only such paragraph inside it) is paired as
++# a reviewed modification instead of a separate deletion and addition.
++CONTAINED_PAIR_MIN_TOKENS = 8
++EDITED_RESEG_MAX_PARTS = 4
++# Reading-order window before a paired partner in which an extension run may start
++# (three parts plus page furniture at two page breaks).
++EDITED_RESEG_PARTNER_WINDOW = 20
++
++
++def detect_edited_paragraph_resegmentation(
++    candidates: list[dict[str, Any]], layout_ids: dict[str, set[str]],
++    anchors: dict[str, dict[int, str]] | None = None,
++    skippable_orders: dict[str, set[int]] | None = None,
++    consumed: set[str] | frozenset[str] = frozenset(),
++    first_index: int = 1,
++    paired_candidates: list[dict[str, Any]] | None = None,
++) -> list[dict[str, Any]]:
++    """Find 1:2-4 splits and 2-4:1 merges whose wording also changed.
++
++    ``paired_candidates`` (modified pairs) may extend a group: when a whole is already paired
++    with an adjacent body paragraph, the one-sided parts next to that partner that occur
++    verbatim in the whole join the pair (a three-way merge where matching kept only one part).
++
++    Only one-sided candidates (no partner) take part. Every part must occur verbatim, by
++    editorial tokens and in reading order, inside the whole; the parts must follow each other
++    (page furniture may lie between them), lie at most one page apart, include at least one body
++    paragraph and cover at least ``EDITED_RESEG_MIN_COVERAGE`` of the whole. A one-sided heading may be a part (an inline
++    title on the other side). A part claimed by two wholes, or a whole with two possible runs,
++    forms no group. Groups carry their real impact level and are routed to review when it is
++    ``content``; the heading context is recorded per element, not required to agree.
++    """
++    sides = ("old", "new")
++    skippable = {side: set((skippable_orders or {}).get(side) or ()) for side in sides}
++    lone = {side: {} for side in sides}
++    headings = {side: dict((anchors or {}).get(side, {})) for side in sides}
++    for candidate in candidates:
++        present = [side for side in sides if candidate.get(side)]
++        for side in sides:
++            element = candidate.get(side) or {}
++            order = reading_order(element)
++            if order is None or element.get("element_id") in layout_ids[side]:
++                continue
++            if element.get("element_type") in STRUCTURAL_TYPES and element.get("text"):
++                headings[side].setdefault(order, element["text"])
++            if (
++                len(present) == 1 and candidate["candidate_id"] not in consumed
++                and element.get("element_type") in BODY_PARAGRAPH_TYPES | STRUCTURAL_TYPES
++                and extraction_validation_state(element) == "ok"
++                and (element.get("text") or "").strip()
++            ):
++                lone[side][order] = candidate
++    heading_orders = {side: sorted(headings[side]) for side in sides}
++
++    def is_heading(side: str, order: int) -> bool:
++        return lone[side][order][side].get("element_type") in STRUCTURAL_TYPES
++
++    def heading_key(side: str, order: int) -> str | None:
++        text = headings[side].get(preceding_heading_order(heading_orders[side], order))
++        if not heading_orders[side]:
++            element = lone[side][order][side]
++            text = (element.get("provisional_anchor_context") or {}).get("nearest_anchor_key")
++        return glyph_fold(text).casefold() if text else None
++
++    def next_order(side: str, order: int) -> int:
++        order += 1
++        while order in skippable[side] and order not in lone[side]:
++            order += 1
++        return order
++
++    paired = {side: {} for side in sides}   # whole order -> (pair candidate, partner order)
++    for candidate in paired_candidates or []:
++        if candidate["candidate_id"] in consumed or not (candidate.get("old") and candidate.get("new")):
++            continue
++        orders = {side: reading_order(candidate[side]) for side in sides}
++        if None in orders.values() or any(
++            candidate[side].get("element_type") not in BODY_PARAGRAPH_TYPES
++            or extraction_validation_state(candidate[side]) != "ok" for side in sides
++        ):
++            continue
++        for side, other in (("old", "new"), ("new", "old")):
++            paired[side][orders[side]] = (candidate, orders[other])
++    tokens = {side: {order: editorial_tokens(c[side]["text"]) for order, c in lone[side].items()} for side in sides}
++    keys = {side: {order: heading_key(side, order) for order in lone[side]} for side in sides}
++    proposals = []
++    for whole_side, part_side, kind in (("old", "new", "paragraph_split"), ("new", "old", "paragraph_merge")):
++        wholes = [(order, candidate, None) for order, candidate in lone[whole_side].items()]
++        wholes += [(order, candidate, partner) for order, (candidate, partner) in paired[whole_side].items()]
++        for whole_order, whole, partner_order in sorted(wholes, key=lambda item: item[0]):
++            whole_tokens = (tokens[whole_side][whole_order] if partner_order is None
++                            else editorial_tokens(whole[whole_side]["text"]))
++            if (partner_order is None and is_heading(whole_side, whole_order)) \
++                    or len(whole_tokens) < EDITED_RESEG_MIN_WHOLE_TOKENS:
++                continue
++            haystack = " " + " ".join(whole_tokens) + " "
++            vocabulary = set(whole_tokens)
++            runs = []
++            for start in sorted(lone[part_side]):
++                # Cheap filters before any substring search: the start part's first token must
++                # occur in the whole, and an extension run must start near the paired partner.
++                start_tokens = tokens[part_side][start]
++                if not start_tokens or (start_tokens[0] not in vocabulary and not is_heading(part_side, start)):
++                    continue
++                if partner_order is not None and not (
++                    partner_order - EDITED_RESEG_PARTNER_WINDOW <= start <= next_order(part_side, partner_order)
++                ):
++                    continue
++                run, position, order = [], 0, start
++                first_page = lone[part_side][start][part_side].get("primary_page")
++                while order in lone[part_side] and len(run) < EDITED_RESEG_MAX_PARTS:
++                    part_tokens = tokens[part_side][order]
++                    page = lone[part_side][order][part_side].get("primary_page")
++                    heading = is_heading(part_side, order)
++                    minimum = EDITED_RESEG_MIN_HEADING_PART_TOKENS if heading else EDITED_RESEG_MIN_PART_TOKENS
++                    if isinstance(page, int) and isinstance(first_page, int) and abs(page - first_page) > 1:
++                        break
++                    if len(part_tokens) < minimum and not heading:
++                        break
++                    found = (haystack.find(" " + " ".join(part_tokens) + " ", position)
++                             if len(part_tokens) >= minimum else -1)
++                    if found < 0:
++                        # A title between two parts that the whole dropped stays its own change;
++                        # one such heading may be stepped over, never a body paragraph.
++                        after = next_order(part_side, order)
++                        if run and is_heading(part_side, order) and after in lone[part_side] \
++                                and not is_heading(part_side, after):
++                            order = after
++                            if haystack.find(" " + " ".join(tokens[part_side][order]) + " ", position) >= 0:
++                                continue
++                        break
++                    run.append(order)
++                    position = found + len(" ".join(part_tokens)) + 1
++                    order = next_order(part_side, order)
++                covered = sum(len(tokens[part_side][o]) for o in run)
++                if not run or all(is_heading(part_side, o) for o in run):
++                    continue
++                if partner_order is None:
++                    if len(run) >= 2 and covered / len(whole_tokens) >= EDITED_RESEG_MIN_COVERAGE:
++                        runs.append(run)
++                elif len(run) < EDITED_RESEG_MAX_PARTS and (
++                    run[0] == next_order(part_side, partner_order) or next_order(part_side, run[-1]) == partner_order
++                ):
++                    # The paired partner is the edited part; the run must touch it.
++                    runs.append(sorted([*run, partner_order]))
++            # Keep only maximal runs (a run that starts inside another run is its tail).
++            runs = [run for run in runs if not any(set(run) < set(other) for other in runs)]
++            if partner_order is not None and len(runs) == 2:
++                # Parts on both sides of the paired partner form one group.
++                union = sorted(set(runs[0]) | set(runs[1]))
++                if len(union) <= EDITED_RESEG_MAX_PARTS:
++                    runs = [union]
++            if len(runs) != 1:
++                continue
++            parts = [lone[part_side][order] if order in lone[part_side] else whole for order in runs[0]]
++            joined = " ".join(part[part_side]["text"] for part in parts)
++            old_text, new_text = (whole[whole_side]["text"], joined) if whole_side == "old" else (joined, whole[whole_side]["text"])
++            elements = {whole_side: [whole[whole_side]], part_side: [part[part_side] for part in parts]}
++            proposals.append({
++                "kind": kind,
++                "old_elements": elements["old"],
++                "new_elements": elements["new"],
++                "source_candidate_ids": sorted({whole["candidate_id"], *(part["candidate_id"] for part in parts)}),
++                **({"extends_pair_candidate_id": whole["candidate_id"]} if partner_order is not None else {}),
++                "impact_level": classify_impact(old_text, new_text)["level"],
++                "contained_parts": True,
++                "nearest_heading_keys": {
++                    whole_side: [keys[whole_side].get(whole_order)],
++                    part_side: [keys[part_side].get(order) for order in runs[0]],
++                },
++            })
++    counts = Counter(cid for item in proposals for cid in item["source_candidate_ids"])
++    groups = []
++    for item in proposals:
++        if all(counts[cid] == 1 for cid in item["source_candidate_ids"]):
++            groups.append({**item, "candidate_id": f"PARAGRAPH-RESEG-{first_index + len(groups):06d}"})
++    return groups
++
++
++def detect_contained_paragraph_pairs(
++    candidates: list[dict[str, Any]], layout_ids: dict[str, set[str]],
++    consumed: set[str] | frozenset[str] = frozenset(), first_index: int = 1,
++) -> list[dict[str, Any]]:
++    """Pair a one-sided paragraph with the one-sided paragraph that contains it verbatim.
++
++    The shorter text (at least ``CONTAINED_PAIR_MIN_TOKENS`` editorial tokens) must occur as a
++    contiguous token run in exactly one longer one-sided paragraph on the other side, and that
++    paragraph must contain no other such text (several contained parts are a split/merge, see
++    :func:`detect_edited_paragraph_resegmentation`). Pairs are ``MODIFIED_REVIEW`` candidates:
++    shown as a modification with a token diff and always reviewed.
++    """
++    from document_compare.phase1.stages.s08_candidates import build_representation_diffs
++
++    lone = {"old": [], "new": []}
++    for candidate in candidates:
++        present = [side for side in ("old", "new") if candidate.get(side)]
++        if len(present) != 1 or candidate["candidate_id"] in consumed:
++            continue
++        side = present[0]
++        element = candidate[side]
++        if (
++            element.get("element_id") in layout_ids[side]
++            or element.get("element_type") not in BODY_PARAGRAPH_TYPES
++            or extraction_validation_state(element) != "ok"
++        ):
++            continue
++        tokens = editorial_tokens(element.get("text") or "")
++        if tokens:
++            lone[side].append((candidate, tokens, " " + " ".join(tokens) + " "))
++
++    hosts: dict[str, list[tuple[str, Any]]] = defaultdict(list)   # short candidate -> hosts
++    guests: dict[str, list[str]] = defaultdict(list)              # host candidate -> shorts
++    by_id = {}
++    # Index longer texts by token so each short text is only searched in plausible hosts.
++    postings = {side: defaultdict(set) for side in ("old", "new")}
++    for side in ("old", "new"):
++        for index, (_, long_tokens, _) in enumerate(lone[side]):
++            for token in set(long_tokens):
++                postings[side][token].add(index)
++    for short_side, long_side in (("old", "new"), ("new", "old")):
++        for short, short_tokens, short_text in lone[short_side]:
++            if len(short_tokens) < CONTAINED_PAIR_MIN_TOKENS:
++                continue
++            plausible = set.intersection(*(postings[long_side].get(token, set()) for token in set(short_tokens)))
++            for index in sorted(plausible):
++                long, long_tokens, long_text = lone[long_side][index]
++                if len(long_tokens) > len(short_tokens) and short_text in long_text:
++                    hosts[short["candidate_id"]].append((long["candidate_id"], short_side))
++                    guests[long["candidate_id"]].append(short["candidate_id"])
++                    by_id[short["candidate_id"]], by_id[long["candidate_id"]] = (short, short_tokens), (long, long_tokens)
++    pairs = []
++    for short_id, found in sorted(hosts.items()):
++        if len(found) != 1:
++            continue
++        long_id, short_side = found[0]
++        if guests[long_id] != [short_id] or long_id in hosts:
++            continue
++        (short, short_tokens), (long, long_tokens) = by_id[short_id], by_id[long_id]
++        old_candidate, new_candidate = (short, long) if short_side == "old" else (long, short)
++        old, new = old_candidate["old"], new_candidate["new"]
++        candidate_id = f"CONTAINED-REVIEW-{first_index + len(pairs):06d}"
++        coverage = round(len(short_tokens) / len(long_tokens), 6)
++        pairs.append({
++            "candidate_id": candidate_id,
++            "candidate_type": "MODIFIED_REVIEW",
++            "source_match_id": candidate_id,
++            "match_type": "contained_text_alignment_review",
++            "match_method": "verbatim_token_containment",
++            "similarity": coverage,
++            "similarity_evidence": {"score": coverage, "token_containment": 1.0, "length_ratio": coverage},
++            "candidate_retrieval_method": "one_sided_residual_containment",
++            **type_change_fields(old, new),
++            "old": old,
++            "new": new,
++            "needs_review": True,
++            "review_reasons": [
++                "paragraph_extended_old_text_retained" if short_side == "old"
++                else "paragraph_shortened_new_text_retained"
++            ],
++            "context_is_authoritative_hierarchy": False,
++            "movement_classification": None,
++            "token_diff": build_representation_diffs(old, new),
++            "comparison_token_equivalent": False,
++            "source_candidate_ids": sorted([old_candidate["candidate_id"], new_candidate["candidate_id"]]),
++        })
++    return pairs
++
++
+ def annotate_residuals(
+     remaining_deleted: list[dict[str, Any]],
+     remaining_added: list[dict[str, Any]],
+@@ -856,6 +1131,15 @@ def main() -> None:
+         anchors,
+         page_break_orders,
+     )
++    paragraph_groups += detect_edited_paragraph_resegmentation(
++        remaining_deleted + remaining_added,
++        layout_ids,
++        anchors,
++        page_break_orders,
++        consumed={cid for group in paragraph_groups for cid in group["source_candidate_ids"]},
++        first_index=len(paragraph_groups) + 1,
++        paired_candidates=comparison_candidates["modified"] + comparison_candidates["modified_review"],
++    )
+ 
+     protected_deleted_ids = {
+         candidate["candidate_id"]
+@@ -902,8 +1186,13 @@ def main() -> None:
+     # release both its candidates or return an unconsumed partner to residuals.
+     modified = comparison_candidates["modified"]
+     modified_review = comparison_candidates["modified_review"]
++    contained_pairs = detect_contained_paragraph_pairs(
++        remaining_deleted + remaining_added,
++        layout_ids,
++        consumed={cid for group in paragraph_groups for cid in group["source_candidate_ids"]},
++    )
+     previous = {}
+-    if paragraph_groups:
++    if paragraph_groups or contained_pairs:
+         previous = {
+             "modified": modified,
+             "modified_review": modified_review,
+@@ -914,8 +1203,10 @@ def main() -> None:
+             "resegmentation_review": resegmentation_pairs,
+         }
+         consumed = {cid for group in paragraph_groups for cid in group["source_candidate_ids"]}
++        consumed |= {cid for pair in contained_pairs for cid in pair["source_candidate_ids"]}
+         modified = [item for item in modified if item["candidate_id"] not in consumed]
+         modified_review = [item for item in modified_review if item["candidate_id"] not in consumed]
++        modified_review = modified_review + contained_pairs
+ 
+         kept_pairs = []
+         for pair in resegmentation_pairs:
+diff --git a/src/document_compare/phase1/stages/s10_tables.py b/src/document_compare/phase1/stages/s10_tables.py
+index bbfcda0..d023c2e 100644
+--- a/src/document_compare/phase1/stages/s10_tables.py
++++ b/src/document_compare/phase1/stages/s10_tables.py
+@@ -1936,17 +1936,21 @@ def main() -> None:
+                     f"Structured/Step-9 document mismatch for {side}.document_id."
+                 )
+ 
++    # A prose layout table (Stage 03 ``table_layout.kind``) is compared through its
++    # paragraphs, so it is not compared a second time as a table.
+     old_physical_tables = [
+         element
+         for element in old_meta.get("elements") or []
+         if element.get("element_type") == "table"
+         and isinstance(element.get("table"), dict)
++        and (element.get("table_layout") or {}).get("kind") != "prose_layout"
+     ]
+     new_physical_tables = [
+         element
+         for element in new_meta.get("elements") or []
+         if element.get("element_type") == "table"
+         and isinstance(element.get("table"), dict)
++        and (element.get("table_layout") or {}).get("kind") != "prose_layout"
+     ]
+ 
+     print(f"OLD physical tables: {len(old_physical_tables)}")
+diff --git a/src/document_compare/phase1/stages/s11_routing.py b/src/document_compare/phase1/stages/s11_routing.py
+index abe6cb9..0476bd1 100644
+--- a/src/document_compare/phase1/stages/s11_routing.py
++++ b/src/document_compare/phase1/stages/s11_routing.py
+@@ -842,6 +842,9 @@ def _build_generic_routing(
+             and all(key == old_keys[0] for key in old_keys + new_keys)
+         ):
+             reasons.append("paragraph_resegmentation_heading_context_unverified")
++        if item["impact_level"] == "content":
++            # Split/merge whose wording also changed: grouped for display, never auto-accepted.
++            reasons.append("paragraph_resegmentation_with_content_change")
+         non_table_routes.append({
+             "route_id": f"NT-{len(non_table_routes)+1:06d}",
+             "source_kind": "non_table",
+diff --git a/src/document_compare/phase1/stages/s14_canonical_result.py b/src/document_compare/phase1/stages/s14_canonical_result.py
+index 73e4bc1..a340b4d 100644
+--- a/src/document_compare/phase1/stages/s14_canonical_result.py
++++ b/src/document_compare/phase1/stages/s14_canonical_result.py
+@@ -1097,8 +1097,39 @@ def _block_source(movement: dict[str, Any], side: str, structure_dir: Path | Non
+     }, False
+ 
+ 
++def _section_tree(structure_dir: Path | None, side: str) -> tuple[dict[str, str], dict[str, str]]:
++    """Element -> section and section -> known parent from the Stage 05 structure (empty if absent)."""
++    if structure_dir is None or not (path := structure_dir / f"{side}_document_structured.json").is_file():
++        return {}, {}
++    evidence = load_json(path)["document"].get("structure_evidence") or {}
++    section_of = {
++        element_id: member["section_id"]
++        for element_id, member in ((evidence.get("membership") or {}).get("by_element") or {}).items()
++        if member.get("section_id")
++    }
++    parent_of = {
++        section["section_id"]: section["parent_section_id"]
++        for section in evidence.get("sections") or []
++        if section.get("parent_known") is True and section.get("parent_section_id")
++    }
++    return section_of, parent_of
++
++
++def _inside(section_id: str | None, ancestor_id: str | None, parent_of: dict[str, str]) -> bool:
++    """True when ``section_id`` is a strict subsection of ``ancestor_id``."""
++    seen = set()
++    current = parent_of.get(section_id) if section_id else None
++    while current is not None and current not in seen:
++        if current == ancestor_id:
++            return True
++        seen.add(current)
++        current = parent_of.get(current)
++    return False
++
++
+ def _build_change_blocks(
+     changes: list[dict[str, Any]], sources: dict[str, tuple],
++    sections: dict[str, tuple[dict[str, str], dict[str, str]]] | None = None,
+ ) -> list[dict[str, Any]]:
+     blocks = []
+ 
+@@ -1143,6 +1174,8 @@ def _build_change_blocks(
+         if len(by_element) < 3:
+             continue
+         elements, layout, headings, _ = sources[side]
++        section_of, parent_of = (sections or {}).get(side) or ({}, {})
++        block_section = None
+         ordered = sorted(
+             (element for element in elements if reading_order(element) is not None),
+             key=reading_order,
+@@ -1155,16 +1188,24 @@ def _build_change_blocks(
+             if element_id in layout or is_layout(element):
+                 continue
+             heading_text = headings.get(reading_order(element))
++            is_heading = bool(heading_text) or element.get("element_type") in STRUCTURAL_TYPES
+             item = by_element.get(element_id)
+             if item is None or element.get("element_type") == "table":
+                 add_block(run, anchor, contains_heading, side, change_type)
+                 run = []
+                 contains_heading = False
+             else:
++                if is_heading and run and not _inside(section_of.get(element_id), block_section, parent_of):
++                    # A member heading of another section starts a new block, so one block never
++                    # spans two sections. Subsections of the block's own section stay in it.
++                    add_block(run, anchor, contains_heading, side, change_type)
++                    run = []
++                    contains_heading = False
+                 if not run:
+-                    anchor = heading
++                    anchor = (heading_text or element.get("text") or heading) if is_heading else heading
++                    block_section = section_of.get(element_id)
+                 run.append(item)
+-                contains_heading |= bool(heading_text) or element.get("element_type") in STRUCTURAL_TYPES
++                contains_heading |= is_heading
+             heading = heading_text or heading
+         add_block(run, anchor, contains_heading, side, change_type)
+     return blocks
+@@ -1577,7 +1618,8 @@ def build_comparison_result(
+     _preserve_previous_identities(movement, tables, routing, changes, review_queue, non_semantic_events)
+     moves = _canonical_moves(movement, changes)
+     sources = {side: _block_source(movement, side, structure_dir) for side in ("old", "new")}
+-    change_blocks = _build_change_blocks(changes, sources)
++    sections = {side: _section_tree(structure_dir, side) for side in ("old", "new")}
++    change_blocks = _build_change_blocks(changes, sources, sections)
+     exact_path = structure_dir / "exact_element_matches.json" if structure_dir is not None else None
+     exact_matches = load_json(exact_path).get("matches") or [] if exact_path and exact_path.is_file() else []
+     page_changes = _build_page_changes(
+diff --git a/src/document_compare/phase1/structure/furniture.py b/src/document_compare/phase1/structure/furniture.py
+index d24420d..b285e9d 100644
+--- a/src/document_compare/phase1/structure/furniture.py
++++ b/src/document_compare/phase1/structure/furniture.py
+@@ -41,6 +41,12 @@ RECURRENCE_EDGE_MIN_PAGES = 5
+ RECURRENCE_EDGE_MIN_PAGE_SHARE = 0.30
+ RECURRENCE_EDGE_MAX_CHARACTERS = 40
+ RECURRENCE_EDGE_MAX_WORDS = 5
++# A line on nearly every page, once per page and at one page edge, is page furniture even
++# when the other document does not repeat it (e.g. a caption under a logo). This path needs
++# no confirmation by the other document; it is stricter on coverage instead of on length.
++PERVASIVE_EDGE_MIN_PAGE_SHARE = 0.90
++PERVASIVE_EDGE_MIN_PAGES = 5
++PERVASIVE_EDGE_MAX_WORDS = 12
+ HEADING_ROLES = {"title", "sectionHeading"}
+ 
+ WHITESPACE = re.compile(r"\s+")
+@@ -147,11 +153,10 @@ def _record(
+         "evidence_path": evidence_path,
+         **({"exclusion_confirmed_by_other_document": False}
+            if evidence_path == "recurrence_edge_only" else {}),
+-        "reason": (
+-            "recurring_text_with_supporting_layout_role_cohort_and_page_edge_geometry"
+-            if evidence_path == "role_supported"
+-            else "short_text_recurring_once_per_page_at_shared_page_edge"
+-        ),
++        "reason": {
++            "role_supported": "recurring_text_with_supporting_layout_role_cohort_and_page_edge_geometry",
++            "pervasive_edge": "text_recurring_once_on_nearly_every_page_at_shared_page_edge",
++        }.get(evidence_path, "short_text_recurring_once_per_page_at_shared_page_edge"),
+         "group_key": key,
+         "evidence": {
+             "occurrence_count": occurrence_count,
+@@ -255,8 +260,27 @@ def classify_derived_furniture(document: dict[str, Any]) -> dict[str, Any]:
+             and len(layout_edge) >= FURNITURE_MIN_SUPPORTING_ROLE_OCCURRENCES
+             and len(layout_edge_pages) >= FURNITURE_MIN_SUPPORTING_ROLE_PAGES
+         )
++        pervasive = (
++            len(key.split()) <= PERVASIVE_EDGE_MAX_WORDS
++            and len(pages) >= max(PERVASIVE_EDGE_MIN_PAGES, PERVASIVE_EDGE_MIN_PAGE_SHARE * len(physical_pages))
++            and len(pages) == occurrence_count
++            and pages <= physical_pages
++            and not any(element.get("original_role") in HEADING_ROLES for element in occurrences)
++        )
++        if pervasive:
++            pervasive_geometry = [
++                (element, band)
++                for element in occurrences
++                if (band := _edge_band(element, sizes, validate_frame=True)) is not None
++            ]
++            pervasive_band, pervasive_count = next(
++                iter(Counter(band for _, band in pervasive_geometry).most_common(1)), (None, 0))
++            pervasive = pervasive_count / occurrence_count >= FURNITURE_EDGE_MIN_SHARE
+         if role_supported:
+             evidence_path = "role_supported"
++        elif pervasive:
++            geometry, dominant_band, dominant_count = pervasive_geometry, pervasive_band, pervasive_count
++            evidence_path = "pervasive_edge"
+         elif (
+             len(key) <= RECURRENCE_EDGE_MAX_CHARACTERS
+             and len(key.split()) <= RECURRENCE_EDGE_MAX_WORDS
+@@ -318,10 +342,13 @@ def classify_derived_furniture(document: dict[str, Any]) -> dict[str, Any]:
+             "recurrence_edge_min_page_share": RECURRENCE_EDGE_MIN_PAGE_SHARE,
+             "recurrence_edge_max_characters": RECURRENCE_EDGE_MAX_CHARACTERS,
+             "recurrence_edge_max_words": RECURRENCE_EDGE_MAX_WORDS,
++            "pervasive_edge_min_page_share": PERVASIVE_EDGE_MIN_PAGE_SHARE,
++            "pervasive_edge_min_pages": PERVASIVE_EDGE_MIN_PAGES,
++            "pervasive_edge_max_words": PERVASIVE_EDGE_MAX_WORDS,
+         },
+         "limitations": [
+             "derived_furniture_is_a_hypothesis_not_an_authoritative_role",
+-            "requires_role_supported_or_recurrence_edge_only_evidence",
++            "requires_role_supported_pervasive_edge_or_recurrence_edge_only_evidence",
+             "same_text_body_occurrences_outside_the_shared_edge_band_are_not_classified",
+             "raw_roles_types_text_spans_and_ids_are_preserved_unchanged",
+         ],
+diff --git a/src/document_compare/phase2/ui/texts.py b/src/document_compare/phase2/ui/texts.py
+index c2610e9..f78829f 100644
+--- a/src/document_compare/phase2/ui/texts.py
++++ b/src/document_compare/phase2/ui/texts.py
+@@ -139,6 +139,11 @@ REVIEW_REASONS = {
+     "Unresolved table group": "Tabellenzuordnung ungeklärt",
+     "Added table candidate": "Möglicherweise neue Tabelle",
+     "Resegmentation suspect": "Möglicherweise geteilter oder zusammengeführter Absatz",
++    "Paragraph split or merged and edited": "Absatz geteilt oder zusammengeführt und inhaltlich geändert",
++    "Paragraph extended, previous text retained": "Absatz erweitert – bisheriger Text unverändert enthalten",
++    "Paragraph shortened, remaining text unchanged": "Absatz gekürzt – verbleibender Text unverändert",
++    "Paragraph split": "Absatz geteilt",
++    "Paragraph merge": "Absätze zusammengeführt",
+     "Beyond aligned coverage": "Außerhalb des abgeglichenen Bereichs",
+     "Structural heading boundary": "Grenze an einer Überschrift verschoben",
+     "Needs review": NO_REVIEW_REASON,
+diff --git a/src/document_compare/phase2/viewer/locations.py b/src/document_compare/phase2/viewer/locations.py
+index 88796ee..d8f4d9e 100644
+--- a/src/document_compare/phase2/viewer/locations.py
++++ b/src/document_compare/phase2/viewer/locations.py
+@@ -156,11 +156,22 @@ def _humanize(text: Any) -> str:
+     return plain[:1].upper() + plain[1:]
+ 
+ 
++# Specific review reasons that explain a record better than its general case type.
++_PRIORITY_REASONS = {
++    "paragraph_resegmentation_with_content_change": "Paragraph split or merged and edited",
++    "paragraph_extended_old_text_retained": "Paragraph extended, previous text retained",
++    "paragraph_shortened_new_text_retained": "Paragraph shortened, remaining text unchanged",
++}
++
++
+ def review_reason(record: dict[str, Any]) -> str | None:
+     """Plain-words reason a record needs review (None when the record names none)."""
+     resolution = record.get("resolution") if isinstance(record.get("resolution"), dict) else {}
+     cases = [c for c in (record.get("case_type"), resolution.get("case_type")) if isinstance(c, str) and c]
+     reasons = [r for key in (resolution, record) for r in (key.get("review_reasons") or []) if isinstance(r, str) and r]
++    for name in reasons:
++        if name in _PRIORITY_REASONS:
++            return _PRIORITY_REASONS[name]
+     for name in cases + reasons:
+         if name in _REASONS:
+             return _REASONS[name]
+diff --git a/tests/integration/test_audit_tool.py b/tests/integration/test_audit_tool.py
+new file mode 100644
+index 0000000..a81fefa
+--- /dev/null
++++ b/tests/integration/test_audit_tool.py
+@@ -0,0 +1,43 @@
++"""The comparison audit tool runs on a real pipeline output and reports numbers and IDs only."""
++from __future__ import annotations
++
++import json
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++from document_compare.phase1.pipeline.cli import run_demo
++
++ROOT = Path(__file__).resolve().parents[2]
++TOOL = ROOT / "tools" / "audit_comparison.py"
++
++
++class AuditToolTest(unittest.TestCase):
++    def test_audit_runs_on_synthetic_demo_and_prints_no_document_text(self):
++        with tempfile.TemporaryDirectory() as folder:
++            root = Path(folder) / "demo"
++            run_demo("internal_policy_report", root)
++            output = root / "output"
++            report_path = Path(folder) / "audit.json"
++            completed = subprocess.run(
++                [sys.executable, str(TOOL), str(output), "--json", str(report_path)],
++                capture_output=True, text=True, cwd=ROOT, check=False,
++            )
++            self.assertEqual(completed.returncode, 0, completed.stderr)
++            report = json.loads(report_path.read_text(encoding="utf-8"))
++            for key in ("statistics", "one_sided_verbatim", "recurring_lines", "hidden_table_text",
++                        "blocks_crossing_headings", "modified_same_text"):
++                self.assertIn(key, report)
++            self.assertEqual(report["blocks_crossing_headings"]["count"], 0)
++            result = json.loads((output / "comparison_result.json").read_text(encoding="utf-8"))
++            texts = {(change.get(side) or {}).get("text") for change in result["changes"] for side in ("old", "new")}
++            for text in filter(None, texts):
++                if len(text) > 20:
++                    self.assertNotIn(text, completed.stdout)
++                    self.assertNotIn(text, report_path.read_text(encoding="utf-8"))
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/integration/test_harness.py b/tests/integration/test_harness.py
+index 3c8acc3..08ab721 100644
+--- a/tests/integration/test_harness.py
++++ b/tests/integration/test_harness.py
+@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
+ VALIDATOR = ROOT / "tools" / "harness" / "validate.py"
+ KNOWLEDGE_TRANSFER = ROOT / "docs" / "KnowlesgeTranser Phase 1.md"
+ KNOWLEDGE_TRANSFER_SHA256 = (
+-    "8c24c8eb9f613e475483f634d77191759071403454271db2666c439bfa415f7a"
++    "6078eb727d1fe2b6034f375659957d2959de9cc8c6ba82bb47f437eb18a51ff7"
+ )
+ SKILL_IDS = (
+     "bbk-plan",
+diff --git a/tests/phase1/test_change_blocks.py b/tests/phase1/test_change_blocks.py
+index 10ee9b3..c34fef1 100644
+--- a/tests/phase1/test_change_blocks.py
++++ b/tests/phase1/test_change_blocks.py
+@@ -43,9 +43,66 @@ def _compare(deleted=(), added=(), unchanged=(), *, tables=None, structure_dir=N
+ 
+ 
+ class ChangeBlockTests(unittest.TestCase):
++    def test_member_heading_starts_a_new_block(self):
++        # Review finding (real pair, one block): a deleted paragraph of the previous section, then a
++        # deleted chapter heading, a sub-heading and its paragraphs formed one block that took the
++        # previous section's heading as its label and was shown in the previous section.
++        kinds = ["paragraph", "paragraph", "paragraph", "heading", "heading", "paragraph", "paragraph"]
++        deleted = [_candidate("D", "old", order, kind) for order, kind in enumerate(kinds, start=2)]
++        deleted[3]["old"]["text"] = "Kapitel 4 Grundsätze"
++        deleted[4]["old"]["text"] = "Kapitel 4.1 Planung"
++        surviving = {"old": _body("old", 1, "heading"), "new": _body("new", 1, "heading")}
++        surviving["old"]["text"] = "Vorabschnitt"
++        result = _compare(deleted, unchanged=[surviving])
++        self.assertEqual(len(result["changes"]), 7)
++        by_order = {c["old"]["element_id"]: c["change_id"] for c in result["changes"]}
++        # [3 paragraphs] stays in the previous section; [AT 4] alone is a single change (< 3);
++        # [AT 4.1 + 2 paragraphs] is a section block named by its own heading.
++        first, second = result["change_blocks"]
++        self.assertEqual((first["anchor"], first["element_count"], first["contains_heading"]),
++                         ("Vorabschnitt", 3, False))
++        self.assertEqual(first["change_ids"], [by_order[f"old-{order}"] for order in (2, 3, 4)])
++        self.assertEqual((second["anchor"], second["element_count"], second["contains_heading"]),
++                         ("Kapitel 4.1 Planung", 3, True))
++        self.assertEqual(second["change_ids"], [by_order[f"old-{order}"] for order in (6, 7, 8)])
++        lone = next(c for c in result["changes"] if c["old"]["element_id"] == "old-5")
++        self.assertNotIn("block_id", lone)
++
++    def test_subsection_stays_in_block_but_sibling_section_starts_new_one(self):
++        # With the Stage 05 section tree, a deleted chapter keeps its subsections in one block;
++        # a following sibling chapter starts its own block.
++        kinds = ["heading", "heading", "paragraph", "paragraph", "heading", "paragraph", "paragraph"]
++        deleted = [_candidate("D", "old", order, kind) for order, kind in enumerate(kinds, start=2)]
++        for candidate, text in zip(deleted, ["AT 4", "AT 4.1", None, None, "AT 5", None, None]):
++            if text:
++                candidate["old"]["text"] = text
++        ids = [c["old"]["element_id"] for c in deleted]
++        section = {ids[0]: "S4", ids[1]: "S41", ids[2]: "S41", ids[3]: "S41", ids[4]: "S5", ids[5]: "S5", ids[6]: "S5"}
++        document = {
++            "elements": [c["old"] for c in deleted],
++            "structure_evidence": {
++                "membership": {"by_element": {eid: {"category": "section", "section_id": sid}
++                                              for eid, sid in section.items()}},
++                "sections": [
++                    {"section_id": "S4", "parent_known": False},
++                    {"section_id": "S41", "parent_section_id": "S4", "parent_known": True},
++                    {"section_id": "S5", "parent_known": False},
++                ],
++            },
++        }
++        with tempfile.TemporaryDirectory() as folder:
++            out = Path(folder)
++            (out / "old_document_structured.json").write_text(json.dumps({"document": document}), encoding="utf-8")
++            result = _compare(deleted, structure_dir=out)
++        by_element = {c["old"]["element_id"]: c["change_id"] for c in result["changes"]}
++        chapter, sibling = result["change_blocks"]
++        self.assertEqual((chapter["anchor"], chapter["change_ids"]), ("AT 4", [by_element[e] for e in ids[:4]]))
++        self.assertEqual((sibling["anchor"], sibling["change_ids"]), ("AT 5", [by_element[e] for e in ids[4:]]))
++
+     def test_deleted_section_keeps_all_members_and_queues_one_case(self):
+         deleted = [_candidate("D", "old", i, "heading" if i == 2 else "paragraph")
+                    for i in range(2, 8)]
++        deleted[0]["old"]["text"] = "Aufbewahrungsfristen"
+         surviving = {"old": _body("old", 1, "heading"), "new": _body("new", 1, "heading")}
+         surviving["old"]["text"] = "Geltungsbereich"
+         result = _compare(deleted[::-1], unchanged=[surviving])
+@@ -54,7 +111,7 @@ class ChangeBlockTests(unittest.TestCase):
+         block, = result["change_blocks"]
+         self.assertEqual(block["block_id"], "BLOCK-000001")
+         self.assertEqual(block["side"], "old")
+-        self.assertEqual(block["anchor"], "Geltungsbereich")
++        self.assertEqual(block["anchor"], "Aufbewahrungsfristen")  # a block opened by a heading names it
+         self.assertEqual(block["pages"], [1, 2])
+         self.assertEqual(block["element_count"], 6)
+         self.assertTrue(block["contains_heading"])
+diff --git a/tests/phase1/test_prose_layout_tables.py b/tests/phase1/test_prose_layout_tables.py
+new file mode 100644
+index 0000000..3610398
+--- /dev/null
++++ b/tests/phase1/test_prose_layout_tables.py
+@@ -0,0 +1,118 @@
++"""Prose layout tables (review finding: MaRisk AT 4.1 points hidden inside a DI "table").
++
++DI can read a two-column text layout (requirement | explanation) as a table. Its paragraphs
++were then excluded as duplicate table text, and the table comparison matched no table, so the
++text was never compared. A prose layout table is now compared through its paragraphs.
++Synthetic text only.
++"""
++from __future__ import annotations
++
++import unittest
++
++from document_compare.phase1.stages import s03_internal_schema as s03
++
++LONG = ("Das Institut hat die Angemessenheit der Methoden und Verfahren regelmäßig zu überprüfen "
++        "und die Ergebnisse nachvollziehbar zu dokumentieren sowie der Geschäftsleitung zu berichten.")
++BOX = [1.0, 1.0, 7.0, 1.0, 7.0, 6.0, 1.0, 6.0]
++
++
++def _region(polygon):
++    return [{"pageNumber": 1, "polygon": polygon}]
++
++
++def _raw(cells, *, columns=2, paragraphs=None):
++    """One page, one DI table with the given cell texts, and one paragraph per non-empty cell."""
++    rows = (len(cells) + columns - 1) // columns
++    table_cells = [{"rowIndex": i // columns, "columnIndex": i % columns, "content": text,
++                    "boundingRegions": _region(BOX)} for i, text in enumerate(cells)]
++    paragraphs = paragraphs if paragraphs is not None else [
++        {"content": text, "boundingRegions": _region([2.0, 2.0, 6.0, 2.0, 6.0, 3.0, 2.0, 3.0]),
++         "spans": [{"offset": index * 1000, "length": len(text)}]}
++        for index, text in enumerate(cells) if text
++    ]
++    return {
++        "pages": [{"pageNumber": 1, "width": 8.5, "height": 11, "unit": "inch", "angle": 0, "words": []}],
++        "paragraphs": paragraphs,
++        "tables": [{"rowCount": rows, "columnCount": columns, "cells": table_cells,
++                    "boundingRegions": _region(BOX), "spans": [{"offset": 0, "length": 1}]}],
++    }
++
++
++def _model(raw):
++    return s03.build_internal_document(raw, None, document_id="DOC-NEW", prefix="NEW")["document"]
++
++
++class ClassifyTableLayoutTest(unittest.TestCase):
++    def _table(self, cells, columns=2):
++        return {"table": {"column_count": columns, "cells": [{"text": text} for text in cells]}}
++
++    def test_two_column_running_text_is_prose_layout(self):
++        layout = s03.classify_table_layout(self._table([f"5 {LONG}", "", f"6 {LONG}", "Erläuterung " + LONG]))
++        self.assertEqual(layout["kind"], "prose_layout")
++        self.assertGreaterEqual(layout["prose_word_share"], s03.PROSE_LAYOUT_TABLE_MIN_PROSE_SHARE)
++
++    def test_table_of_contents_stays_data(self):
++        cells = []
++        for number in range(1, 20):
++            cells += [f"AT {number} Abschnitt", str(number + 3)]
++        self.assertEqual(s03.classify_table_layout(self._table(cells))["kind"], "data")
++
++    def test_three_column_running_text_is_prose_layout(self):
++        layout = s03.classify_table_layout(self._table(["7", LONG, "Erläuterung " + LONG], columns=3))
++        self.assertEqual(layout["kind"], "prose_layout")
++
++    def test_field_table_with_long_descriptions_stays_data(self):
++        # Field | Status | Description: the description column holds most words, but most cells are short.
++        cells = []
++        for number in range(8):
++            cells += [f"Feld{number}", "M", LONG]
++        layout = s03.classify_table_layout(self._table(cells, columns=3))
++        self.assertGreaterEqual(layout["prose_word_share"], s03.PROSE_LAYOUT_TABLE_MIN_PROSE_SHARE)
++        self.assertEqual(layout["kind"], "data")
++
++    def test_four_columns_short_cells_or_empty_stay_data(self):
++        self.assertEqual(s03.classify_table_layout(self._table([LONG] * 4, columns=4))["kind"], "data")
++        self.assertEqual(s03.classify_table_layout(self._table(["Feld", "Status", "Wert", "M"]))["kind"], "data")
++        self.assertEqual(s03.classify_table_layout(self._table([]))["kind"], "data")
++
++    def test_mostly_short_cells_with_one_long_note_stay_data(self):
++        cells = [f"Zeile {i}" for i in range(60)] + [LONG]
++        self.assertEqual(s03.classify_table_layout(self._table(cells))["kind"], "data")
++
++
++class InternalDocumentTest(unittest.TestCase):
++    def test_prose_layout_table_paragraphs_are_compared(self):
++        raw = _raw([f"5 {LONG}", "", f"6 {LONG}", "Erläuterung " + LONG])
++        model = s03.build_internal_document(raw, None, document_id="DOC-NEW", prefix="NEW")
++        s03.validate_internal_document(model, raw, None)  # stage invariants still hold
++        document = model["document"]
++        table = next(e for e in document["elements"] if e["element_type"] == "table")
++        paragraphs = [e for e in document["elements"] if e["element_type"] != "table"]
++        self.assertEqual(table["table_layout"]["kind"], "prose_layout")
++        self.assertFalse(table["comparison_eligible"])
++        self.assertEqual(table["exclusion_reasons"], [s03.PROSE_LAYOUT_TABLE_EXCLUSION])
++        self.assertEqual(len(paragraphs), 3)
++        for paragraph in paragraphs:
++            self.assertTrue(paragraph["comparison_eligible"])
++            self.assertFalse(paragraph["inside_table"])
++            self.assertIsNone(paragraph["represented_by_table_id"])
++            self.assertEqual(paragraph["layout_table_id"], table["element_id"])
++        self.assertEqual(document["statistics"]["prose_layout_tables"], 1)
++        self.assertEqual(document["statistics"]["prose_layout_table_paragraphs"], 3)
++
++    def test_data_table_keeps_paragraphs_as_table_text(self):
++        cells = []
++        for number in range(1, 20):
++            cells += [f"AT {number} Abschnitt", str(number + 3)]
++        document = _model(_raw(cells))
++        table = next(e for e in document["elements"] if e["element_type"] == "table")
++        self.assertEqual(table["table_layout"]["kind"], "data")
++        self.assertTrue(table["comparison_eligible"])
++        for paragraph in (e for e in document["elements"] if e["element_type"] != "table"):
++            self.assertFalse(paragraph["comparison_eligible"])
++            self.assertEqual(paragraph["represented_by_table_id"], table["element_id"])
++            self.assertNotIn("layout_table_id", paragraph)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/phase1/test_structure_changes.py b/tests/phase1/test_structure_changes.py
+index 732f5fb..704e204 100644
+--- a/tests/phase1/test_structure_changes.py
++++ b/tests/phase1/test_structure_changes.py
+@@ -13,6 +13,8 @@ from time import perf_counter
+ from document_compare.phase1.matching.moves import detect_moves
+ from document_compare.phase1.stages.s09_movement import (
+     OUTPUT_STAGE,
++    detect_contained_paragraph_pairs,
++    detect_edited_paragraph_resegmentation,
+     detect_paragraph_resegmentation,
+     load_page_break_orders,
+ )
+@@ -435,6 +437,88 @@ class PageBreakResegmentationTest(unittest.TestCase):
+             self.assertEqual(load_page_break_orders(out, "old", {"D1"}), {2, 3, 4, 5, 6})
+ 
+ 
++class EditedResegmentationTest(unittest.TestCase):
++    """Review finding: paragraphs merged or split *and* edited showed as unrelated deletions and
++    additions although their text continues verbatim on the other side. Synthetic text only."""
++
++    A = "Das Institut hat die Risiken regelmäßig zu erfassen und zu bewerten."
++    B = "Die Ergebnisse sind der Geschäftsleitung zeitnah zu berichten."
++    EXTRA = "Zusätzlich ist eine jährliche Überprüfung durch die Revision vorgesehen."
++    NONE = {"old": set(), "new": set()}
++
++    def _lone(self, cid, side, order, text, element_type="paragraph", page=5):
++        return {"candidate_id": cid, side: _element(side.upper(), order, text, element_type=element_type, page=page)}
++
++    def test_merge_with_added_text_and_dropped_title_forms_one_reviewed_group(self):
++        candidates = [
++            self._lone("d1", "old", 10, self.A),
++            self._lone("d2", "old", 11, "Berichtspflichten", element_type="heading"),
++            self._lone("d3", "old", 12, self.B),
++            self._lone("a1", "new", 20, f"{self.A} {self.EXTRA} {self.B}"),
++        ]
++        group, = detect_edited_paragraph_resegmentation(candidates, self.NONE)
++        self.assertEqual(group["kind"], "paragraph_merge")
++        self.assertEqual(group["impact_level"], "content")
++        self.assertEqual([e["element_id"] for e in group["old_elements"]], ["OLD-10", "OLD-12"])
++        self.assertEqual(group["source_candidate_ids"], ["a1", "d1", "d3"])  # the dropped title stays a change
++
++    def test_split_needs_verbatim_parts_in_order(self):
++        whole = self._lone("d1", "old", 10, f"{self.A} {self.B} {self.EXTRA}")
++        in_order = [whole, self._lone("a1", "new", 20, self.A), self._lone("a2", "new", 21, self.B)]
++        group, = detect_edited_paragraph_resegmentation(in_order, self.NONE)
++        self.assertEqual(group["kind"], "paragraph_split")
++        swapped = [whole, self._lone("a1", "new", 20, self.B), self._lone("a2", "new", 21, self.A)]
++        self.assertEqual(detect_edited_paragraph_resegmentation(swapped, self.NONE), [])
++        edited = [whole, self._lone("a1", "new", 20, self.A), self._lone("a2", "new", 21, "Die Ergebnisse sind jährlich zu berichten.")]
++        self.assertEqual(detect_edited_paragraph_resegmentation(edited, self.NONE), [])
++
++    def test_body_paragraph_between_parts_or_far_pages_block_the_group(self):
++        whole = self._lone("d1", "old", 10, f"{self.A} {self.B} {self.EXTRA}")
++        between = [whole, self._lone("a1", "new", 20, self.A),
++                   self._lone("a9", "new", 21, "Ein ganz anderer Absatz ohne Bezug zum Ganzen hier."),
++                   self._lone("a2", "new", 22, self.B)]
++        self.assertEqual(detect_edited_paragraph_resegmentation(between, self.NONE), [])
++        far = [whole, self._lone("a1", "new", 20, self.A, page=5), self._lone("a2", "new", 21, self.B, page=7)]
++        self.assertEqual(detect_edited_paragraph_resegmentation(far, self.NONE), [])
++
++    def test_existing_pair_is_extended_by_adjacent_verbatim_parts(self):
++        pair = {"candidate_id": "m1", "old": _element("OLD", 10, f"{self.A} {self.B} {self.EXTRA}"),
++                "new": _element("NEW", 21, "Die Ergebnisse sind jährlich zu berichten.")}
++        before, after = self._lone("a1", "new", 20, self.A), self._lone("a2", "new", 22, self.EXTRA)
++        group, = detect_edited_paragraph_resegmentation([before, after], self.NONE, paired_candidates=[pair])
++        self.assertEqual(group["extends_pair_candidate_id"], "m1")
++        self.assertEqual([e["element_id"] for e in group["new_elements"]], ["NEW-20", "NEW-21", "NEW-22"])
++        self.assertEqual(group["source_candidate_ids"], ["a1", "a2", "m1"])
++
++    def test_one_part_claimed_by_two_wholes_forms_no_group(self):
++        parts = [self._lone("a1", "new", 20, self.A), self._lone("a2", "new", 21, self.B)]
++        wholes = [self._lone("d1", "old", 10, f"{self.A} {self.B}"), self._lone("d2", "old", 40, f"{self.A} {self.B} x y z")]
++        self.assertEqual(detect_edited_paragraph_resegmentation(parts + wholes, self.NONE), [])
++
++    def test_contained_paragraph_is_paired_as_reviewed_modification(self):
++        candidates = [self._lone("d1", "old", 10, self.A), self._lone("a1", "new", 20, f"{self.A} {self.EXTRA}")]
++        pair, = detect_contained_paragraph_pairs(candidates, self.NONE)
++        self.assertEqual(pair["candidate_type"], "MODIFIED_REVIEW")
++        self.assertEqual((pair["old"]["element_id"], pair["new"]["element_id"]), ("OLD-10", "NEW-20"))
++        self.assertTrue(pair["needs_review"])
++        self.assertEqual(pair["review_reasons"], ["paragraph_extended_old_text_retained"])
++        self.assertEqual(pair["source_candidate_ids"], ["a1", "d1"])
++        shortened = [self._lone("d1", "old", 10, f"{self.A} {self.EXTRA}"), self._lone("a1", "new", 20, self.A)]
++        self.assertEqual(detect_contained_paragraph_pairs(shortened, self.NONE)[0]["review_reasons"],
++                         ["paragraph_shortened_new_text_retained"])
++
++    def test_contained_pairing_requires_uniqueness_and_length(self):
++        two_hosts = [self._lone("d1", "old", 10, self.A),
++                     self._lone("a1", "new", 20, f"{self.A} {self.EXTRA}"),
++                     self._lone("a2", "new", 40, f"{self.EXTRA} {self.A}")]
++        self.assertEqual(detect_contained_paragraph_pairs(two_hosts, self.NONE), [])
++        two_guests = [self._lone("d1", "old", 10, self.A), self._lone("d2", "old", 11, self.B),
++                      self._lone("a1", "new", 20, f"{self.A} {self.EXTRA} {self.B}")]
++        self.assertEqual(detect_contained_paragraph_pairs(two_guests, self.NONE), [])
++        short = [self._lone("d1", "old", 10, "Kurzer Satz bleibt."), self._lone("a1", "new", 20, f"Kurzer Satz bleibt. {self.EXTRA}")]
++        self.assertEqual(detect_contained_paragraph_pairs(short, self.NONE), [])
++
++
+ class StructureChangesEndToEndTest(unittest.TestCase):
+     def test_german_di_paragraph_and_section_changes(self):
+         old = list(enumerate(SECTIONS, 1))
+diff --git a/tests/phase1/test_typing_and_furniture.py b/tests/phase1/test_typing_and_furniture.py
+index 537064a..41489d6 100644
+--- a/tests/phase1/test_typing_and_furniture.py
++++ b/tests/phase1/test_typing_and_furniture.py
+@@ -13,6 +13,7 @@ from document_compare.phase1.stages.s14_canonical_result import build_comparison
+ from document_compare.phase1.structure.furniture import (
+     classify_derived_furniture,
+     confirm_furniture_exclusions,
++    furniture_exclusion_ids,
+ )
+ from document_compare.phase1.structure.reconstruction import build_structure_evidence
+ 
+@@ -231,6 +232,54 @@ class FurnitureTest(unittest.TestCase):
+         self.assertEqual(classify_derived_furniture(_document(elements))["element_ids"], [])
+ 
+ 
++class PervasiveEdgeFurnitureTest(unittest.TestCase):
++    """Review finding: a logo caption on every old page (no DI role, 47 characters, absent in the
++    new document) became one DELETED change per page and glued blocks across sections."""
++
++    CAPTION = "Bundesamt fuer Beispielaufsicht und Musterverwaltung"  # > 40 characters
++
++    def _pages(self, text=None, *, count=12, y=3, page_count=12, **overrides):
++        elements = [_element(f"P-{page}", text or self.CAPTION, page=page, y=y, order=page)
++                    for page in range(1, count + 1)]
++        for element in elements:
++            element.update(overrides)
++        return _document(elements, page_count=page_count)
++
++    def test_line_on_every_page_is_furniture_without_other_document(self):
++        furniture = classify_derived_furniture(self._pages())
++        self.assertEqual(len(furniture["element_ids"]), 12)
++        record = furniture["by_element"]["P-1"]
++        self.assertEqual(record["evidence_path"], "pervasive_edge")
++        self.assertEqual(record["evidence"]["edge"], "top")
++        self.assertNotIn("exclusion_confirmed_by_other_document", record)
++        self.assertEqual(furniture_exclusion_ids(furniture), set(furniture["element_ids"]))
++        unrelated = classify_derived_furniture(_document([_element("X", "Anderer Text")]))
++        confirmed = confirm_furniture_exclusions(furniture, unrelated)
++        self.assertEqual(furniture_exclusion_ids(confirmed), set(furniture["element_ids"]))
++
++    def test_footer_on_ninety_percent_of_pages_qualifies(self):
++        furniture = classify_derived_furniture(self._pages(count=18, y=95, page_count=20))
++        self.assertEqual(len(furniture["element_ids"]), 18)
++        self.assertEqual(furniture["by_element"]["P-1"]["evidence"]["edge"], "bottom")
++
++    def test_long_line_below_ninety_percent_stays_comparable(self):
++        self.assertEqual(classify_derived_furniture(self._pages(count=10))["element_ids"], [])
++
++    def test_pervasive_path_keeps_every_other_guard(self):
++        twice = self._pages()
++        twice["elements"].append(_element("P-dup", self.CAPTION, page=2, y=4))
++        long_text = " ".join(f"Wort{index}" for index in range(13))
++        cases = {
++            "twice_on_a_page": twice,
++            "more_than_twelve_words": self._pages(long_text),
++            "middle_of_page": self._pages(y=60),
++            "heading_role": self._pages(element_type="heading", original_role="sectionHeading"),
++        }
++        for name, document in cases.items():
++            with self.subTest(case=name):
++                self.assertEqual(classify_derived_furniture(document)["element_ids"], [])
++
++
+ class ListItemTypingTest(unittest.TestCase):
+     def test_german_abbreviations_remain_paragraphs(self):
+         for prefix in ("z. B.", "d. h.", "u. a.", "u. ä.", "s. o.", "s. u.", "i. S. d.",
+diff --git a/tests/phase2/test_viewer_locations.py b/tests/phase2/test_viewer_locations.py
+index 94aaba3..0ed3160 100644
+--- a/tests/phase2/test_viewer_locations.py
++++ b/tests/phase2/test_viewer_locations.py
+@@ -445,5 +445,23 @@ class TableLocationTests(unittest.TestCase):
+         self.assertFalse(result["needs_review"])
+ 
+ 
++class ReviewReasonPriorityTest(unittest.TestCase):
++    def test_specific_paragraph_reasons_win_over_general_case_type(self):
++        from document_compare.phase2.ui import texts
++        from document_compare.phase2.viewer.locations import review_reason
++        cases = {
++            ("ambiguous_modified_pair", "paragraph_extended_old_text_retained"): "Paragraph extended, previous text retained",
++            ("ambiguous_modified_pair", "paragraph_shortened_new_text_retained"): "Paragraph shortened, remaining text unchanged",
++            ("paragraph_merge", "paragraph_resegmentation_with_content_change"): "Paragraph split or merged and edited",
++            ("ambiguous_modified_pair", "no_shared_provisional_anchor_evidence"):
++                "Short or ambiguous change \u2014 LLM could not decide",
++        }
++        for (case, reason), expected in cases.items():
++            with self.subTest(reason=reason):
++                shown = review_reason({"resolution": {"case_type": case, "review_reasons": [reason]}})
++                self.assertEqual(shown, expected)
++                self.assertIn(shown, texts.REVIEW_REASONS)
++
++
+ if __name__ == "__main__":
+     unittest.main()
+diff --git a/tools/README.md b/tools/README.md
+index e1d4065..eff79c4 100644
+--- a/tools/README.md
++++ b/tools/README.md
+@@ -7,5 +7,12 @@ Repository maintenance utilities, separate from the product runtime.
+   repository root. See [harness/README.md](harness/README.md) for the checks and
+   exit codes.
+ 
++- [audit_comparison.py](audit_comparison.py) — read-only audit of one saved
++  comparison for known error classes (unrecognised page furniture, text compared
++  only through tables, one-sided texts found verbatim on the other side, blocks
++  across sections). Run `python tools/audit_comparison.py <output dir>
++  [--json report.json]`. It prints numbers and record IDs only, never document
++  text, so the report can be shared outside the approved environment.
++
+ No tool here installs clients, fetches URLs, executes documented commands or
+ changes product data.
+diff --git a/tools/audit_comparison.py b/tools/audit_comparison.py
+new file mode 100644
+index 0000000..fb8e04a
+--- /dev/null
++++ b/tools/audit_comparison.py
+@@ -0,0 +1,197 @@
++"""Audit one saved comparison for systematic extraction/comparison errors.
++
++Reads ``comparison_result.json``, ``{old,new}_document_structured.json`` and
++``table_comparison_result.json`` of one output folder. Prints numbers and record IDs only,
++never document text, so the report can leave the approved environment.
++
++Usage:
++    python tools/audit_comparison.py <output dir> [--json report.json]
++
++Checks (each is a symptom of a known error class, not proof of a wrong change):
++- one_sided_verbatim: ADDED/DELETED texts (>= 8 words) found unchanged and as often on the
++  other side, with the reason the counterpart was not compared (table, ...).
++- recurring_lines: lines repeated once per page on >= 30 % of pages that became changes
++  (page furniture that was not recognised).
++- hidden_table_text: share of paragraph words represented only through DI tables, and
++  how many logical tables the table comparison matched.
++- blocks_crossing_headings: change blocks with a later member heading of another section.
++- modified_same_text: MODIFIED records whose texts are equal after layout folding.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import re
++import sys
++from collections import Counter, defaultdict
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "src"))
++
++from document_compare.phase1.matching.impact import glyph_fold  # noqa: E402
++from document_compare.phase1.stages.s14_canonical_result import _inside, _section_tree  # noqa: E402
++from document_compare.phase1.structure.furniture import furniture_key_text  # noqa: E402
++
++MIN_WORDS = 8
++_WRAP = re.compile(r"-\s+(?=[a-zäöüß])")
++_SPACE = re.compile(r"\s+")
++_DIGITS = re.compile(r"\d+")
++
++
++def norm(text: str | None) -> str:
++    return _SPACE.sub(" ", _WRAP.sub("", glyph_fold(text or ""))).strip().casefold()
++
++
++def load(path: Path):
++    with path.open(encoding="utf-8") as handle:
++        return json.load(handle)
++
++
++def audit(out: Path) -> dict:
++    result = load(out / "comparison_result.json")
++    docs = {side: load(out / f"{side}_document_structured.json")["document"] for side in ("old", "new")}
++    report: dict = {"statistics": {k: result["statistics"].get(k) for k in (
++        "changes", "change_type_counts", "change_blocks", "review_queue", "moves", "table_changes")}}
++
++    elements = {s: sorted(docs[s]["elements"], key=lambda e: e.get("reading_order") or 0) for s in docs}
++    by_id = {s: {e["element_id"]: e for e in elements[s]} for s in docs}
++    membership = {s: (docs[s].get("structure_evidence") or {}).get("membership", {}).get("by_element", {})
++                  for s in docs}
++    in_change: dict[tuple[str, str], str] = {}
++    for change in result["changes"]:
++        for side in ("old", "new"):
++            if change.get(side):
++                in_change[(side, change[side]["element_id"])] = change["change_id"]
++
++    # ---- one-sided texts present verbatim on the other side ----
++    def own_text(element):
++        # A prose layout table's text is represented by its paragraphs, so the table itself is skipped.
++        if element["element_type"] == "table" and (element.get("table_layout") or {}).get("kind") == "prose_layout":
++            return ""
++        return norm(element.get("text"))
++    text_of = {s: [own_text(e) for e in elements[s]] for s in docs}
++    stream = {s: " || ".join(t for e, t in zip(elements[s], text_of[s]) if e["element_type"] != "table")
++              for s in docs}
++    # Cell text of compared tables only; a prose layout table is compared through its paragraphs.
++    table_stream = {s: " || ".join(norm(" ".join(c.get("text") or "" for c in ((e.get("table") or {}).get("cells") or [])))
++                                   for e in elements[s] if e["element_type"] == "table"
++                                   and (e.get("table_layout") or {}).get("kind") != "prose_layout") for s in docs}
++    reasons: Counter = Counter()
++    suspects = defaultdict(list)
++    for change in result["changes"]:
++        kind = change["change_type"]
++        if kind not in ("ADDED", "DELETED"):
++            continue
++        side, other = ("old", "new") if kind == "DELETED" else ("new", "old")
++        text = norm(change[side].get("text"))
++        if len(text.split()) < MIN_WORDS:
++            continue
++        own = stream[side].count(text) + table_stream[side].count(text)
++        found_par = stream[other].count(text)
++        found_tab = table_stream[other].count(text)
++        if found_par + found_tab < own or not (found_par + found_tab):
++            continue
++        counterpart = next((e for e, t in zip(elements[other], text_of[other]) if text in t), None)
++        if counterpart is None:
++            reason = "counterpart_spans_several_elements"
++        elif counterpart.get("represented_by_table_id") or counterpart["element_type"] == "table":
++            reason = "counterpart_only_in_table"
++        elif (other, counterpart["element_id"]) in in_change:
++            reason = "counterpart_is_part_of_other_change"
++        else:
++            category = (membership[other].get(counterpart["element_id"]) or {}).get("category")
++            reason = f"counterpart_membership_{category}" if category not in (None, "section") \
++                else "counterpart_matched_elsewhere_or_unexplained"
++        reasons[(kind, reason)] += 1
++        suspects[reason].append(change["change_id"])
++    report["one_sided_verbatim"] = {
++        "total": sum(reasons.values()),
++        "by_reason": {f"{k[0]}:{k[1]}": v for k, v in sorted(reasons.items())},
++        "change_ids": {k: v for k, v in suspects.items()},
++    }
++
++    # ---- recurring page lines that became changes ----
++    recurring = []
++    for side in docs:
++        pages = len(docs[side]["pages"])
++        groups = defaultdict(list)
++        for element in elements[side]:
++            if element["element_type"] == "table":
++                continue
++            key = _DIGITS.sub("#", furniture_key_text(element.get("normalized_text") or element.get("text") or ""))
++            if key:
++                groups[key].append(element)
++        for key, group in groups.items():
++            page_set = {e.get("primary_page") for e in group}
++            if len(page_set) < max(5, 0.3 * pages) or len(page_set) != len(group):
++                continue
++            changed = [in_change[(side, e["element_id"])] for e in group if (side, e["element_id"]) in in_change]
++            if changed:
++                recurring.append({"side": side, "pages": len(page_set), "chars": len(key),
++                                  "changes": len(changed), "first_change_ids": changed[:5]})
++    report["recurring_lines"] = {"groups": len(recurring), "changes": sum(r["changes"] for r in recurring),
++                                 "detail": recurring}
++
++    # ---- text represented only through tables ----
++    hidden = {}
++    for side in docs:
++        words = lambda e: len((e.get("text") or "").split())  # noqa: E731
++        paragraphs = [e for e in elements[side] if e["element_type"] != "table"]
++        in_tables = [e for e in paragraphs if e.get("represented_by_table_id")]
++        hidden[side] = {"paragraphs": len(in_tables),
++                        "word_share_pct": round(100 * sum(map(words, in_tables)) / max(1, sum(map(words, paragraphs))), 1),
++                        "tables": sum(e["element_type"] == "table" for e in elements[side])}
++    table_path = out / "table_comparison_result.json"
++    if table_path.is_file():
++        stats = load(table_path).get("statistics") or {}
++        hidden["table_comparison"] = {k: stats.get(k) for k in (
++            "old_logical_tables", "new_logical_tables", "matched_logical_tables", "unresolved_table_review_groups")}
++    report["hidden_table_text"] = hidden
++
++    # ---- blocks that run into another section (a subsection of the block's own section is fine) ----
++    headings = {s: {e["element_id"] for e in elements[s] if e["element_type"] in ("heading", "title")} for s in docs}
++    tree = {s: _section_tree(out, s) for s in docs}
++    changes = {c["change_id"]: c for c in result["changes"]}
++    crossing = []
++    for block in result.get("change_blocks") or []:
++        side = block.get("side")
++        section_of, parent_of = tree.get(side, ({}, {}))
++        member_ids = [((changes.get(cid) or {}).get(side) or {}).get("element_id") for cid in block["change_ids"]]
++        start = section_of.get(member_ids[0]) if member_ids else None
++        if any(eid in headings.get(side, ()) and not _inside(section_of.get(eid), start, parent_of)
++               for eid in member_ids[1:]):
++            crossing.append(block["block_id"])
++    report["blocks_crossing_headings"] = {"count": len(crossing), "block_ids": crossing}
++
++    # ---- MODIFIED without a text difference after layout folding ----
++    same = [c for c in result["changes"] if c["change_type"] == "MODIFIED"
++            and norm(c["old"].get("text")) == norm(c["new"].get("text"))]
++    # Labelled editorial/non_content is correct (e.g. hyphenation); content would be a false alarm.
++    report["modified_same_text"] = {
++        "count": len(same),
++        "by_impact": dict(Counter((c.get("impact") or {}).get("level") for c in same)),
++        "change_ids": [c["change_id"] for c in same if (c.get("impact") or {}).get("level") == "content"],
++    }
++    return report
++
++
++def main() -> None:
++    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
++    parser.add_argument("output_dir", type=Path)
++    parser.add_argument("--json", type=Path, help="also write the full report (IDs, numbers) as JSON")
++    args = parser.parse_args()
++    report = audit(args.output_dir)
++    if args.json:
++        args.json.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
++    short = json.loads(json.dumps(report))
++    for section in ("one_sided_verbatim",):
++        short[section].pop("change_ids", None)
++    short["recurring_lines"].pop("detail", None)
++    short["blocks_crossing_headings"]["block_ids"] = short["blocks_crossing_headings"]["block_ids"][:10]
++    short["modified_same_text"]["change_ids"] = short["modified_same_text"]["change_ids"][:10]
++    print(json.dumps(short, indent=2, ensure_ascii=False))
++
++
++if __name__ == "__main__":
++    main()

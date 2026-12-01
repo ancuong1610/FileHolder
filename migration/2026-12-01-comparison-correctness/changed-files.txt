@@ -1,0 +1,22 @@
+M	docs/KnowlesgeTranser Phase 1.md
+M	docs/architecture.md
+M	docs/contracts/phase1-matching.md
+M	docs/operations/phase-testing.md
+A	docs/plans/2026-12-01-comparison-correctness.md
+M	src/document_compare/phase1/stages/s03_internal_schema.py
+M	src/document_compare/phase1/stages/s09_movement.py
+M	src/document_compare/phase1/stages/s10_tables.py
+M	src/document_compare/phase1/stages/s11_routing.py
+M	src/document_compare/phase1/stages/s14_canonical_result.py
+M	src/document_compare/phase1/structure/furniture.py
+M	src/document_compare/phase2/ui/texts.py
+M	src/document_compare/phase2/viewer/locations.py
+A	tests/integration/test_audit_tool.py
+M	tests/integration/test_harness.py
+M	tests/phase1/test_change_blocks.py
+A	tests/phase1/test_prose_layout_tables.py
+M	tests/phase1/test_structure_changes.py
+M	tests/phase1/test_typing_and_furniture.py
+M	tests/phase2/test_viewer_locations.py
+M	tools/README.md
+A	tools/audit_comparison.py
