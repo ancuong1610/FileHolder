@@ -1,0 +1,678 @@
+diff --git a/docs/KnowlesgeTranser Phase 1.md b/docs/KnowlesgeTranser Phase 1.md
+index 977e7b7..e30b1ac 100644
+--- a/docs/KnowlesgeTranser Phase 1.md	
++++ b/docs/KnowlesgeTranser Phase 1.md	
+@@ -897,7 +897,10 @@ instead of being swallowed as cosmetic near-twins.
+ Stage 9 also detects an unambiguous split or merge between one paragraph or
+ list item and **2–4** adjacent such elements. The members need clean extraction,
+ the same folded preceding heading key and matching editorial tokens after the
+-pieces are joined. The pieces can span adjacent pages. A group can absorb an
++pieces are joined. The pieces can span adjacent pages. Between two pieces only
++page furniture may lie in reading order: a DI header, footer, page number or
++footnote, or a Stage 05 layout/derived-furniture element. Any other element
++between them ends the group. A group can absorb an
+ existing pair at one end if it accounts for both elements. Ambiguous groups
+ stay in the ordinary candidate flow. `paragraph_split` and `paragraph_merge`
+ retain every source element and candidate ID. Glyph-equivalent groups are
+diff --git a/docs/contracts/view-endpoints.md b/docs/contracts/view-endpoints.md
+index 3c96dde..4aa8939 100644
+--- a/docs/contracts/view-endpoints.md
++++ b/docs/contracts/view-endpoints.md
+@@ -101,9 +101,13 @@ in it. Same job rules as above (404 unknown job, 409 `not_ready`).
+ 
+ - Sections come from `{old,new}_document_structured.json`
+   (`document.structure_evidence.sections` and `membership.by_element`). The tree
+-  is the NEW document's sections; an OLD section whose casefolded,
+-  whitespace-collapsed title equals a new one is merged into it, any other OLD
+-  section becomes a node with `side: "old"` after the new ones. Nesting follows
++  is the NEW document's sections. Titles are compared casefolded and
++  whitespace-collapsed. An OLD section merges into the NEW section with the same
++  title path (its title and its known parents' titles, in document order for
++  repeats). Otherwise it merges by title only when that title occurs once in each
++  document, so a renamed parent keeps unique children merged. Any other OLD
++  section, such as a repeated "Erläuterungen" under an unmatched parent, becomes a
++  node with `side: "old"` after the new ones; the UI labels it "(nur Alt)". Nesting follows
+   `parent_section_id` only when `parent_known` is true, otherwise sections are
+   top-level. All sections are listed, including those with no findings.
+ - `toc_rank` is optional. It is the zero-based position in a usable
+@@ -193,7 +197,8 @@ The request requires `question`, 1–2,000 characters after trimming.
+   `change`, `block`, `move`, `table` or `review`. `selected_record_id` accepts
+   `CHANGE-`, `BLOCK-`, `MOVE-` or `REVIEW-` followed by six digits, or
+   `TABLE-CHANGE-` followed by five digits. `preset` accepts `important`,
+-  `content`, `review` or `all`. `section` accepts up to 200 characters.
++  `content`, `review` or `all` (`important` stays accepted for older clients; the
++  review UI no longer offers it). `section` accepts up to 200 characters.
+ - Invalid history or context returns HTTP 422 with FastAPI validation details.
+ 
+ The response includes `job_id`, `answer`, `limitations`, `cited`,
+diff --git a/docs/plans/2026-12-01-review-findings-fixes.md b/docs/plans/2026-12-01-review-findings-fixes.md
+new file mode 100644
+index 0000000..7827989
+--- /dev/null
++++ b/docs/plans/2026-12-01-review-findings-fixes.md
+@@ -0,0 +1,60 @@
++# Review findings (MR "phase1_improvement"): hidden changes, page-break splits, tree merge
++
++**Status:** ACTIVE (R1–R3 done; R4–R6 open, need work-PC evidence)
++**Prepared:** 2026-12-01
++**Evidence basis:** reviewer comments on MaRisk and STEP2 EBA results (screenshots,
++change IDs only); code inspection of Stage 06/07/09 and the Phase 2 viewer/UI;
++synthetic probes. No real document text was available off-site.
++
++## 1. Goal and scope
++
++Fix the causes of the reviewer's most severe finding (MaRisk AT 4.1 points
++"not detected") and of unchanged text reported as deleted/modified at the
++start or end of a page, without changing any thresholds or the result schema.
++
++**In scope:** default UI view, "Wichtig" display, outline section merge, Stage 09
++paragraph split/merge across page furniture.
++
++**Out of scope (recorded as R4–R6):** derived-furniture limits, Stage 07
++candidate retrieval, single-character "normalization" findings.
++
++## 2. Findings and decisions
++
++| ID | Finding | Root cause (evidence) | Decision |
++|---|---|---|---|
++| R1 | AT 4.1 added points missing; "Wichtig" incomplete | Default view was "Wichtige Änderungen" = content **and** priority high. One-sided text is high only when ≤ 40 words with a modal/negation/condition/number/date/reference signal (`impact.py`). Longer points were hidden and not counted. Reproduced with synthetic items. | Default view is "Alle inhaltlichen Änderungen". The "Wichtig" badge, preset and legend text are removed from the UI. `impact.priority` stays in the result; the API still accepts `preset=important`. |
++| R2 | Findings under the wrong section; deleted items under old headings | `outline._build_tree` merged every OLD section into the **first** NEW section with the same title. Old "AT 4.1 / Erläuterungen" was shown under "AT 3.2 / Erläuterungen". Reproduced. | Merge by title path (title + known parents' titles); fall back to title-only merge when the title is unique in both documents. Old-only sections are labelled "(nur Alt)"; a caption explains that deleted findings sit under the old heading. |
++| R3 | No wording change, but deleted/modified at page start/end (STEP2 CHANGE-000576, -000133; MaRisk multi-page paragraphs) | `detect_paragraph_resegmentation` required directly consecutive reading orders. Footer, page number and header between two parts broke the group. Reproduced. | Only page furniture may lie between parts: DI header/footer/page number/footnote and Stage 05 layout/derived furniture. Any other gap still ends the group. Same section, 2–4 parts and ≤ 1 page distance remain. Needs a Stage 09+ re-run. |
++| R4 | STEP2 running header/footer reported as changes | Hypotheses: "EBA CLEARING Classification: Confidential" has 41 characters (limit 40); the STEP2 header exceeds 5 words; occurrences outside the top/bottom 20 % band (rotated table pages) are dropped from the group. | Open. Verify element roles, edge band and page angle on the work PC before changing `furniture.py`. |
++| R5 | CHANGE-000024 wrong counterpart with repeated headings | R2 explains the display part. Stage 07 retrieves candidates by heading **text** (`recent_anchor_keys`), capped at 40, so repeated subheadings can pull in other sections. | Open. Re-check after R2 on the work PC; change retrieval only with evidence. |
++| R6 | CHANGE-000029 / -000063 "single character differs" | Unknown without the text. | Open. Inspect the differing characters on the work PC. |
++
++## 3. File / interface map
++
++| File | Task |
++|---|---|
++| `src/document_compare/phase2/ui/texts.py`, `ui/review.py` | R1, R2 (label, caption) |
++| `src/document_compare/phase2/agent/help_de.py`, `agent/prompts.py` | R1 (help text no longer names the removed view) |
++| `src/document_compare/phase2/viewer/outline.py` | R2 |
++| `src/document_compare/phase1/stages/s09_movement.py` | R3 (`load_page_break_orders`, `skippable_orders`) |
++| `tests/phase2/test_ui_smoke.py`, `tests/phase2/test_viewer_outline.py` | R1, R2 |
++| `tests/phase1/test_structure_changes.py` (`PageBreakResegmentationTest`) | R3 |
++| `docs/contracts/view-endpoints.md`, `ui/README.md`, Knowledge Transfer (+ hash pin) | R1–R3 |
++
++## 4. Verification
++
++- Off-site: full suite and `tools/harness/validate.py`; new tests fail on the
++  previous code for R2 and R3.
++- Work PC: open the MaRisk job, view "Alle inhaltlichen Änderungen", check
++  AT 4.1 points 5–8 and the "Erläuterungen" sections. Re-run stages 09–15 for
++  both pairs and compare counts of `paragraph_resegmentation` groups and of the
++  reported change IDs (CHANGE-000576, -000133, -000584…586).
++
++## 5. Ledger
++
++| Task | Release | State | Evidence |
++|---|---|---|---|
++| R1 | RELEASED | DONE | `test_default_preset_lists_all_content_regardless_of_priority`, presets tests |
++| R2 | RELEASED | DONE | 3 new outline tests (2 fail on previous code), `test_old_only_section_is_labelled_in_the_tree` |
++| R3 | RELEASED | DONE | `PageBreakResegmentationTest` (6) |
++| R4–R6 | — | OPEN | need work-PC evidence |
+diff --git a/src/document_compare/phase1/stages/s09_movement.py b/src/document_compare/phase1/stages/s09_movement.py
+index 71f18dd..90bf965 100644
+--- a/src/document_compare/phase1/stages/s09_movement.py
++++ b/src/document_compare/phase1/stages/s09_movement.py
+@@ -449,12 +449,41 @@ def load_structure_context(
+     return layout_ids, anchors
+ 
+ 
++# Page furniture between two parts of one paragraph at a page break.
++PAGE_BREAK_SKIPPABLE_TYPES = {"header", "footer", "page_number", "footnote"}
++
++
++def load_page_break_orders(output_dir: Path, side: str, layout_ids: set[str]) -> set[int]:
++    """Reading orders of page furniture that may sit between two parts of one paragraph.
++
++    These are DI headers, footers, page numbers and footnotes plus Stage 05 layout or derived
++    furniture. Without a structured document, nothing is skippable (previous behavior).
++    """
++    path = output_dir / f"{side}_document_structured.json"
++    if not path.is_file():
++        return set()
++    return {
++        order
++        for element in load_json(path)["document"].get("elements") or []
++        if (element.get("element_type") in PAGE_BREAK_SKIPPABLE_TYPES
++            or element.get("element_id") in layout_ids)
++        and (order := reading_order(element)) is not None
++    }
++
++
+ def detect_paragraph_resegmentation(
+     candidates: list[dict[str, Any]], layout_ids: dict[str, set[str]],
+     anchors: dict[str, dict[int, str]] | None = None,
++    skippable_orders: dict[str, set[int]] | None = None,
+ ) -> list[dict[str, Any]]:
+-    """Find unambiguous 1:2–4 groups within one section and with usable extraction."""
++    """Find unambiguous 1:2–4 groups within one section and with usable extraction.
++
++    Parts must follow each other in reading order. Only page furniture listed in
++    ``skippable_orders`` (header, footer, page number, footnote) may lie between two parts,
++    so a paragraph that continues on the next page is still one group.
++    """
+     by_order = {side: {} for side in ("old", "new")}
++    skippable = {side: set((skippable_orders or {}).get(side) or ()) for side in by_order}
+     headings = {side: dict((anchors or {}).get(side, {})) for side in by_order}
+     for candidate in candidates:
+         for side in by_order:
+@@ -506,7 +535,11 @@ def detect_paragraph_resegmentation(
+             heading = heading_keys[part_side][start]
+             parts = [first]
+             first_page = first[part_side].get("primary_page")
+-            for order in range(start + 1, start + 4):
++            order = start
++            for _ in range(3):
++                order += 1
++                while order in skippable[part_side] and order not in by_order[part_side]:
++                    order += 1
+                 part = by_order[part_side].get(order)
+                 if part is None or heading_keys[part_side][order] != heading:
+                     break
+@@ -714,9 +747,10 @@ def main() -> None:
+ 
+     print("Collected comparable elements:", len(all_old), "OLD /", len(all_new), "NEW")
+ 
+-    layout_ids, anchors = {}, {}
++    layout_ids, anchors, page_break_orders = {}, {}, {}
+     for side, elements in (("old", all_old), ("new", all_new)):
+         layout_ids[side], anchors[side] = load_structure_context(output_dir, side, elements)
++        page_break_orders[side] = load_page_break_orders(output_dir, side, layout_ids[side])
+ 
+     old_global_counts = global_key_counts(all_old)
+     new_global_counts = global_key_counts(all_new)
+@@ -820,6 +854,7 @@ def main() -> None:
+         + comparison_candidates["modified"] + comparison_candidates["modified_review"],
+         layout_ids,
+         anchors,
++        page_break_orders,
+     )
+ 
+     protected_deleted_ids = {
+diff --git a/src/document_compare/phase2/agent/help_de.py b/src/document_compare/phase2/agent/help_de.py
+index acb937d..cb9ed2d 100644
+--- a/src/document_compare/phase2/agent/help_de.py
++++ b/src/document_compare/phase2/agent/help_de.py
+@@ -8,9 +8,8 @@ HELP_DE = f"""
+ gefundenen Unterschiede und offenen Prüffälle.
+ 
+ Die Ansicht wählen:
+-- „{texts.PRESET_LABELS["important"]}“ zeigt Inhaltsänderungen mit hoher
+-  Priorität, etwa Änderungen an Zahlen, Bedingungen oder Verneinungen.
+-- „{texts.PRESET_LABELS["content"]}“ zeigt Inhaltsänderungen und Verschiebungen.
++- „{texts.PRESET_LABELS["content"]}“ (Standard) zeigt Inhaltsänderungen und
++  Verschiebungen.
+ - „{texts.PRESET_LABELS["review"]}“ zeigt Befunde, die geprüft werden müssen,
+   auch wenn ihre Auswirkung noch unbekannt ist.
+ - „{texts.PRESET_LABELS["all"]}“ zeigt auch redaktionelle und noch nicht
+@@ -36,8 +35,8 @@ die entsprechende Stelle. Die Beschriftung lautet
+ „{texts.ANCHOR_CAPTION.format(action=texts.ANCHOR_ACTIONS["DELETED"])}“ oder
+ „{texts.ANCHOR_CAPTION.format(action=texts.ANCHOR_ACTIONS["ADDED"])}“.
+ 
+-Die „{texts.STRUCTURE}“ folgt den Abschnitten des neuen Dokuments. Abschnitte,
+-die es nur im alten Dokument gibt, können am Ende stehen. Über „{texts.SEARCH}“
++Die „{texts.STRUCTURE}“ folgt den Abschnitten des neuen Dokuments.
++{texts.TREE_SIDE_NOTE} Über „{texts.SEARCH}“
+ lassen sich Textausschnitte, Abschnittstitel und Befund-IDs finden. Während der
+ Assistent sucht, zeigen Statuszeilen wie „{texts.CHAT_STEP_DETAILS.format(record_id="CHANGE-000001")}",
+ woran er gerade arbeitet.
+@@ -46,6 +45,6 @@ später erneut öffnen. Vermutliche lokale Umstellungen durch die Lesereihenfolg
+ sind in der Gliederung ausgeblendet. Darauf weist die Zeile
+ „{texts.EXCLUDED_LOCAL_REORDERS.format(count="…")}“ hin.
+ 
+-Empfohlene Prüfreihenfolge: {texts.IMPORTANT} → {texts.IMPACT_LABELS["content"]}
++Empfohlene Prüfreihenfolge: {texts.IMPACT_LABELS["content"]}
+ mit offenen Prüffällen → Blöcke → Verschiebungen → {texts.IMPACT_LABELS["editorial"]}.
+ """.strip()
+diff --git a/src/document_compare/phase2/agent/prompts.py b/src/document_compare/phase2/agent/prompts.py
+index 0599a7c..145545d 100644
+--- a/src/document_compare/phase2/agent/prompts.py
++++ b/src/document_compare/phase2/agent/prompts.py
+@@ -80,7 +80,7 @@ ANSWER PLAYBOOK
+   suffice, fetch details for at most three top findings. Start with a line of
+   counts from summarize, then give 3–7 bullets if supported, each with bold
+   ID, section or page, and a line of substance. End with how to see all
+-  important findings via the „Wichtige Änderungen“ preset.
++  content findings via the „Alle inhaltlichen Änderungen“ preset.
+ - Topic or section ("Fristen", "in Abschnitt AT 4"): Search for the topic or
+   section terms. Give bullets with ID, page and substance. Say if truncated.
+ - No matches: Say that no matches were found for the wordings tried. Include
+diff --git a/src/document_compare/phase2/ui/README.md b/src/document_compare/phase2/ui/README.md
+index 5fcc276..c6213f7 100644
+--- a/src/document_compare/phase2/ui/README.md
++++ b/src/document_compare/phase2/ui/README.md
+@@ -24,8 +24,8 @@ from the new document or, when absent, the old document, then by natural label
+ (e.g. `AT 1` before `AT 4.3` before `BT 1`). Unlabelled sections follow in
+ reading order. A caption appears in document order when the alternative would
+ reorder sections.
+-Filters are one preset ("Wichtige Änderungen", "Alle inhaltlichen Änderungen",
+-"Offene Prüffälle", "Alles"), "Änderungstyp" and "Suche" over item labels, IDs
++Filters are one preset ("Alle inhaltlichen Änderungen" (default), "Offene Prüffälle",
++"Alles"), "Änderungstyp" and "Suche" over item labels, IDs
+ and section titles. Presets apply client-side; probable reading-order moves are
+ always hidden and counted. Block members remain grouped and searchable by member
+ change ID, and are shown in the "Änderungen im Block" expander. The badges show
+diff --git a/src/document_compare/phase2/ui/review.py b/src/document_compare/phase2/ui/review.py
+index 0064bd3..9c10c82 100644
+--- a/src/document_compare/phase2/ui/review.py
++++ b/src/document_compare/phase2/ui/review.py
+@@ -213,10 +213,6 @@ def filter_outline(outline: dict, preset: str = "all", ctype: str = "all", query
+             return False
+         if preset == "review":
+             return _is_flagged(item)
+-        if preset == "important":
+-            if not item_impact.get("level"):
+-                excluded_unknown_impact += 1
+-            return item_impact.get("level") == "content" and item_impact.get("priority") == "high"
+         if preset == "content":
+             if not item_impact.get("level"):
+                 excluded_unknown_impact += 1
+@@ -227,7 +223,7 @@ def filter_outline(outline: dict, preset: str = "all", ctype: str = "all", query
+     unplaced = [i for i in outline.get("unplaced") or []
+                 if (not query or _matches(i, query)) and passes(i)]
+     result = {"sections": sections, "unplaced": unplaced}
+-    if preset in {"important", "content"}:
++    if preset == "content":
+         result["excluded_unknown_impact"] = excluded_unknown_impact
+     result["local_reorders"] = local_reorders
+     return result
+@@ -446,10 +442,7 @@ def _impact_badges(item: dict) -> str:
+     level = impact.get("level")
+     if level not in IMPACT_COLORS:
+         return ""
+-    badge = f":{IMPACT_COLORS[level]}-badge[{texts.IMPACT_LABELS[level]}]"
+-    if level == "content" and impact.get("priority") == "high":
+-        badge += f" :red-badge[{texts.IMPORTANT}]"
+-    return badge
++    return f":{IMPACT_COLORS[level]}-badge[{texts.IMPACT_LABELS[level]}]"
+ 
+ 
+ def _move_label(item: dict) -> str:
+@@ -558,7 +551,10 @@ def _tree_node(node: dict, selected: dict | None, opened: set) -> None:
+     items, children = node.get("items") or [], node.get("children") or []
+     expandable = bool(items or children)
+     is_open = node["section_id"] in opened
+-    _caret_row(node["section_id"], node.get("title") or texts.UNTITLED, node["change_count"], expandable, is_open)
++    title = node.get("title") or texts.UNTITLED
++    if node.get("side") == "old":  # a section that exists only in the old document
++        title += texts.OLD_ONLY_SUFFIX
++    _caret_row(node["section_id"], title, node["change_count"], expandable, is_open)
+     if expandable and is_open:
+         with st.container(key=f"ind::{node['section_id']}"):
+             for item in items:
+@@ -574,6 +570,7 @@ def _order_control() -> str:
+ 
+ def _tree(filtered: dict, selected: dict | None, has_sections: bool, mode: str) -> None:
+     st.markdown(f"**{texts.STRUCTURE}**")
++    st.caption(texts.TREE_SIDE_NOTE)
+     if mode == ORDER_OPTIONS[0] and not numbers_ascending(filtered["sections"]):
+         st.caption(texts.ORDER_NOTE)
+     opened = _open_set()
+diff --git a/src/document_compare/phase2/ui/texts.py b/src/document_compare/phase2/ui/texts.py
+index 49b0741..c2610e9 100644
+--- a/src/document_compare/phase2/ui/texts.py
++++ b/src/document_compare/phase2/ui/texts.py
+@@ -57,8 +57,7 @@ IMPACT_LABELS = {
+ }
+ PRESET = "Ansicht"
+ TABLE_LABEL = "Tabelle"
+-PRESET_LABELS = {
+-    "important": "Wichtige Änderungen",
++PRESET_LABELS = {  # the first key is the default view
+     "content": "Alle inhaltlichen Änderungen",
+     "review": "Offene Prüffälle",
+     "all": "Alles",
+@@ -73,7 +72,6 @@ BLOCK_FULL_PAGE_ACTIONS = {"ADDED": "hinzugefügt", "DELETED": "gelöscht"}
+ BLOCK_MEMBERS = "Änderungen im Block"
+ BLOCK_PAGES = "Seiten {pages}"
+ BLOCK_PAGE = "Seite im Block"
+-IMPORTANT = "Wichtig"
+ IMPACT_SIGNALS = {
+     "modal": "Modalverb",
+     "negation": "Verneinung",
+@@ -100,10 +98,12 @@ SIDE_LABELS = {"old": "Alt", "new": "Neu"}
+ ORDER_LABELS = {"Document order": "Dokumentreihenfolge", "Section number": "Abschnittsnummer"}
+ ORDER = "Reihenfolge"
+ ORDER_NOTE = "Die Abschnitte stehen in der Reihenfolge des neuen Dokuments."
++TREE_SIDE_NOTE = ("Gelöschte Befunde stehen unter der Überschrift des alten Dokuments. "
++                  "Abschnitte, die es nur im alten Dokument gibt, sind mit „(nur Alt)“ gekennzeichnet.")
++OLD_ONLY_SUFFIX = " (nur Alt)"
+ LEGEND = ("Rot = gelöscht, Grün = hinzugefügt, Orange = geändert oder verschoben, "
+           "violett gestrichelt = Prüfung erforderlich (gestrichelte Umrandung = unsichere Zuordnung). "
+-          "Die Abzeichen Inhalt, Redaktionell und Verschoben zeigen die Auswirkung. "
+-          "Wichtig markiert Inhaltsänderungen mit hoher Priorität.")
++          "Die Abzeichen Inhalt, Redaktionell und Verschoben zeigen die Auswirkung.")
+ PAGE_DISPLAY_FAILED = "Das Seitenbild konnte nicht angezeigt werden."
+ PAGE_COUNT_ONE = " · {count} Seite"
+ PAGE_COUNT_MANY = " · {count} Seiten"
+diff --git a/src/document_compare/phase2/viewer/outline.py b/src/document_compare/phase2/viewer/outline.py
+index 4cd88c6..518d205 100644
+--- a/src/document_compare/phase2/viewer/outline.py
++++ b/src/document_compare/phase2/viewer/outline.py
+@@ -9,6 +9,7 @@ a record whose element has no section is listed under ``unplaced``, never guesse
+ from __future__ import annotations
+ 
+ import re
++from collections import Counter
+ from pathlib import Path
+ from typing import Any
+ 
+@@ -172,10 +173,37 @@ class _Node:
+         return data
+ 
+ 
++def _title_paths(sections: list[dict[str, Any]]) -> dict[str, tuple[str, ...]]:
++    """Normalized title path (root first) of each section, following known parents of one side."""
++    by_id = {section["section_id"]: section for section in sections}
++    paths: dict[str, tuple[str, ...]] = {}
++    for section in sections:
++        titles, seen, current = [], set(), section
++        while current is not None and current["section_id"] not in seen:
++            seen.add(current["section_id"])
++            titles.append(_norm(current.get("title")))
++            parent_id = current.get("parent_section_id")
++            current = by_id.get(parent_id) if current.get("parent_known") is True \
++                and isinstance(parent_id, str) else None
++        paths[section["section_id"]] = tuple(reversed(titles))
++    return paths
++
++
+ def _build_tree(sides: dict[str, _Side]) -> tuple[list[_Node], dict[tuple[str, str], _Node]]:
++    """Merge the OLD sections into the NEW tree.
++
++    An OLD section joins the NEW section with the same title path (its title and the titles of
++    its parents). When the paths differ, it joins by title only if that title is unique in both
++    documents, so a renamed parent keeps its children merged. A repeated title such as
++    "Erläuterungen" under different parents never joins a section elsewhere; it stays old-only.
++    """
+     roots: list[_Node] = []
+     index: dict[tuple[str, str], _Node] = {}
+     by_title: dict[str, _Node] = {}
++    by_path: dict[tuple[str, ...], _Node] = {}
++    title_counts = {
++        side: Counter(_norm(section.get("title")) for section in sides[side].sections) for side in SIDES
++    }
+ 
+     def attach(node: _Node, section: dict[str, Any], side: str) -> None:
+         parent_id = section.get("parent_section_id")
+@@ -192,13 +220,22 @@ def _build_tree(sides: dict[str, _Side]) -> tuple[list[_Node], dict[tuple[str, s
+ 
+     for side in ("new", "old"):
+         created: list[tuple[_Node, dict[str, Any]]] = []
++        paths = _title_paths(sides[side].sections)
+         for section in sides[side].sections:  # first pass, so a parent listed late is still found
+             sid = section["section_id"]
+             heading_id = section.get("heading_element_id")
+             rank = sides[side].toc_ranks.get(heading_id) if isinstance(heading_id, str) else None
+             title = str(section.get("title") or "")
+             key = _norm(title)
+-            merged = by_title.get(key) if side == "old" else None
++            merged = None
++            if side == "old":
++                # Same path: the next NEW section with that path, in document order.
++                candidates = by_path.get(paths[sid]) or []
++                merged = next((n for n in candidates if "old" not in n.section_ids), None)
++                if merged is None and title_counts["old"][key] == 1 and title_counts["new"][key] == 1:
++                    merged = by_title.get(key)
++                    if merged is not None and "old" in merged.section_ids:
++                        merged = None
+             if merged is not None:
+                 index[(side, sid)] = merged
+                 merged.section_ids.setdefault(side, sid)
+@@ -208,7 +245,9 @@ def _build_tree(sides: dict[str, _Side]) -> tuple[list[_Node], dict[tuple[str, s
+             node = _Node(sid, title, side, _int(section.get("level")))
+             node.toc_rank = rank
+             index[(side, sid)] = node
+-            by_title.setdefault(key, node)
++            if side == "new":
++                by_title.setdefault(key, node)
++                by_path.setdefault(paths[sid], []).append(node)
+             created.append((node, section))
+         for node, section in created:
+             attach(node, section, side)
+diff --git a/tests/integration/test_harness.py b/tests/integration/test_harness.py
+index 9744c73..3c8acc3 100644
+--- a/tests/integration/test_harness.py
++++ b/tests/integration/test_harness.py
+@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
+ VALIDATOR = ROOT / "tools" / "harness" / "validate.py"
+ KNOWLEDGE_TRANSFER = ROOT / "docs" / "KnowlesgeTranser Phase 1.md"
+ KNOWLEDGE_TRANSFER_SHA256 = (
+-    "c9ac06a216e6481d45f78820fdae0414934d369610fa59d3f499c13de0447268"
++    "8c24c8eb9f613e475483f634d77191759071403454271db2666c439bfa415f7a"
+ )
+ SKILL_IDS = (
+     "bbk-plan",
+diff --git a/tests/phase1/test_structure_changes.py b/tests/phase1/test_structure_changes.py
+index ddf8b76..732f5fb 100644
+--- a/tests/phase1/test_structure_changes.py
++++ b/tests/phase1/test_structure_changes.py
+@@ -14,6 +14,7 @@ from document_compare.phase1.matching.moves import detect_moves
+ from document_compare.phase1.stages.s09_movement import (
+     OUTPUT_STAGE,
+     detect_paragraph_resegmentation,
++    load_page_break_orders,
+ )
+ from document_compare.phase1.stages.s11_routing import build_generic_routing
+ from document_compare.phase1.stages.s14_canonical_result import build_comparison_result
+@@ -367,6 +368,73 @@ def _section_rows(sections):
+     return rows
+ 
+ 
++class PageBreakResegmentationTest(unittest.TestCase):
++    """Review finding: unchanged text that continues on the next page showed as deleted/modified.
++
++    In reading order, the footer, page number and next header sit between the two parts.
++    Synthetic text only.
++    """
++
++    WHOLE = "Das Institut muss die Annahmen regelmäßig überprüfen und dokumentieren."
++
++    def _candidates(self, second_order, second_text="regelmäßig überprüfen und dokumentieren."):
++        first = _element("OLD", 10, "Das Institut muss die Annahmen", page=60)
++        second = _element("OLD", second_order, second_text, page=61)
++        return [
++            {"candidate_id": "a", "new": _element("NEW", 10, self.WHOLE, page=58)},
++            {"candidate_id": "d1", "old": first},
++            {"candidate_id": "d2", "old": second},
++        ]
++
++    def _detect(self, candidates, skippable=None):
++        return detect_paragraph_resegmentation(
++            candidates, {"old": set(), "new": set()}, None, skippable,
++        )
++
++    def test_page_furniture_between_parts_is_skipped(self):
++        # 11 footer, 12 page number, 13 header of the next page
++        group, = self._detect(self._candidates(14), {"old": {11, 12, 13}, "new": set()})
++        self.assertEqual(group["kind"], "paragraph_merge")
++        self.assertEqual(group["impact_level"], "non_content")
++        self.assertEqual([e["element_id"] for e in group["old_elements"]], ["OLD-10", "OLD-14"])
++        self.assertEqual(group["source_candidate_ids"], ["a", "d1", "d2"])
++
++    def test_without_skippable_orders_behavior_is_unchanged(self):
++        self.assertEqual(self._detect(self._candidates(14)), [])
++        self.assertEqual(len(self._detect(self._candidates(11))), 1)
++
++    def test_unlisted_gap_such_as_an_unchanged_paragraph_blocks_the_group(self):
++        # 12 is not page furniture (for example an unchanged paragraph), so the parts are not adjacent.
++        self.assertEqual(self._detect(self._candidates(14), {"old": {11, 13}, "new": set()}), [])
++
++    def test_real_wording_change_across_the_page_break_stays_visible(self):
++        candidates = self._candidates(14, "jährlich überprüfen und dokumentieren.")
++        self.assertEqual(self._detect(candidates, {"old": {11, 12, 13}, "new": set()}), [])
++
++    def test_parts_more_than_one_page_apart_do_not_group(self):
++        candidates = self._candidates(14)
++        candidates[2]["old"]["primary_page"] = 62
++        self.assertEqual(self._detect(candidates, {"old": {11, 12, 13}, "new": set()}), [])
++
++    def test_load_page_break_orders_reads_furniture_and_layout(self):
++        elements = [
++            {"element_id": "P1", "element_type": "paragraph", "reading_order": 1},
++            {"element_id": "F1", "element_type": "footer", "reading_order": 2},
++            {"element_id": "N1", "element_type": "page_number", "reading_order": 3},
++            {"element_id": "H1", "element_type": "header", "reading_order": 4},
++            {"element_id": "FN", "element_type": "footnote", "reading_order": 5},
++            {"element_id": "D1", "element_type": "paragraph", "reading_order": 6},  # derived furniture
++            {"element_id": "T1", "element_type": "table", "reading_order": 7},
++            {"element_id": "P2", "element_type": "paragraph", "reading_order": 8},
++        ]
++        with tempfile.TemporaryDirectory() as tmp:
++            out = Path(tmp)
++            self.assertEqual(load_page_break_orders(out, "old", set()), set())  # no artifact
++            (out / "old_document_structured.json").write_text(
++                json.dumps({"document": {"elements": elements}}), encoding="utf-8")
++            self.assertEqual(load_page_break_orders(out, "old", {"D1"}), {2, 3, 4, 5, 6})
++
++
+ class StructureChangesEndToEndTest(unittest.TestCase):
+     def test_german_di_paragraph_and_section_changes(self):
+         old = list(enumerate(SECTIONS, 1))
+diff --git a/tests/phase2/test_ui_smoke.py b/tests/phase2/test_ui_smoke.py
+index 486a06d..2c2a723 100644
+--- a/tests/phase2/test_ui_smoke.py
++++ b/tests/phase2/test_ui_smoke.py
+@@ -28,7 +28,7 @@ def open_job(at: AppTest, job_id: str = "job1", preset: str = "all") -> AppTest:
+     at.sidebar.text_input(key="open_job_id").set_value(job_id)
+     at.sidebar.button(key="open_job").click()
+     at = at.run()
+-    if preset != "important" and not at.exception and any(r.key == "f_preset" for r in at.main.radio):
++    if preset != "content" and not at.exception and any(r.key == "f_preset" for r in at.main.radio):
+         at.main.radio(key="f_preset").set_value(preset)
+         at = at.run()
+     return at
+@@ -286,14 +286,19 @@ class ReviewTests(unittest.TestCase):
+         self.assertIn("Änderungs-ID: CHANGE-000001", main_text)
+         self.assertNotIn(":blue-badge[Inhalt]", main_text)  # legacy change has unknown impact
+ 
+-    def test_default_preset_lists_only_content_high(self):
++    def test_default_preset_lists_all_content_regardless_of_priority(self):
++        # Review finding: long added points (normal priority) were hidden by the former
++        # "Wichtige Änderungen" default view.
+         outline = default_outline()
+         high, normal = outline["sections"][0]["items"][0], outline["sections"][0]["children"][0]["items"][0]
+         high["impact"] = {"level": "content", "priority": "high", "kinds": []}
+         normal["impact"] = {"level": "content", "priority": "normal", "kinds": []}
+-        at = open_job(make_app(StubClient(outline_value=outline)), preset="important")
+-        self.assertEqual(at.main.radio(key="f_preset").value, "important")
+-        self.assertEqual(tree_keys(at), ["pick::change::CHANGE-000001"])
++        at = open_job(make_app(StubClient(outline_value=outline)), preset="content")
++        self.assertEqual(at.main.radio(key="f_preset").value, "content")
++        self.assertNotIn("important", at.main.radio(key="f_preset").options)
++        at = toggle(at, "S2")
++        self.assertEqual(set(tree_keys(at)), {"pick::change::CHANGE-000001", "pick::change::CHANGE-000002"})
++        self.assertNotIn("Wichtig", texts(at.main.markdown) + "".join(b.label for b in at.main.button))
+ 
+     def test_presets_filter_counts_and_move_viewer(self):
+         outline = default_outline()
+@@ -315,17 +320,14 @@ class ReviewTests(unittest.TestCase):
+         stub = StubClient(outline_value=outline)
+         at = open_job(make_app(stub))
+         self.assertFalse(at.exception)
+-        important_id = top["items"][0]["record_id"]
+-        at.radio(key="f_preset").set_value("important").run()
+-        self.assertFalse(at.exception)
+-        self.assertEqual(tree_keys(at), [f"pick::change::{important_id}"])
+         at.radio(key="f_preset").set_value("all").run()
+         self.assertIn("pick::move::MOVE-000001", tree_keys(at))
+         self.assertNotIn("pick::move::MOVE-000002", tree_keys(at))
+         self.assertIn("1 vermutliche Umstellungen durch die Lesereihenfolge ausgeblendet.", texts(at.main.caption))
+         main = texts(at.main.markdown)
+-        for badge in ("Inhalt 1", "Redaktionell 1", "Verschoben 1", "Wichtig"):
++        for badge in ("Inhalt 1", "Redaktionell 1", "Verschoben 1"):
+             self.assertIn(badge + "]", main)
++        self.assertNotIn("Wichtig", main)
+         captions = texts(at.main.caption)
+         for signal in ui_texts.IMPACT_SIGNALS.values():
+             self.assertIn(signal, captions)
+@@ -356,7 +358,6 @@ class ReviewTests(unittest.TestCase):
+         block["change_ids"] = ["MEMBER-1"]
+         items.extend([normal, editorial, move, local, block, flagged, standalone])
+         expected = {
+-            "important": {"CHANGE-000001"},
+             "content": {"CHANGE-000001", "NORMAL", "MOVE", "FLAGGED"},
+             "review": {"FLAGGED", "REVIEW"},
+             "all": {"CHANGE-000001", "CHANGE-000002", "NORMAL", "EDITORIAL", "MOVE", "BLOCK", "FLAGGED", "REVIEW"},
+@@ -415,6 +416,16 @@ class ReviewTests(unittest.TestCase):
+         self.assertEqual(types["tog::S1"], "tertiary")
+         self.assertIn("Section A", texts(at.main.markdown))
+         self.assertIn("Rot = gelöscht", texts(at.main.caption))
++        self.assertIn(ui_texts.TREE_SIDE_NOTE, texts(at.main.caption))
++        self.assertNotIn("nur Alt", "".join(b.label for b in at.main.button))
++
++    def test_old_only_section_is_labelled_in_the_tree(self):
++        outline = default_outline()
++        outline["sections"][1]["side"] = "old"
++        at = open_job(make_app(StubClient(outline_value=outline)))
++        labels = {b.key: b.label for b in at.main.button}
++        self.assertIn("Section C \\(nur Alt\\)", labels["tog::S3"])  # markdown-escaped label
++        self.assertNotIn("nur Alt", labels["tog::S1"])
+ 
+     def test_tree_toggle_expands_and_collapses(self):
+         at = open_job(make_app(StubClient()))
+@@ -519,7 +530,7 @@ class ReviewTests(unittest.TestCase):
+         self.assertEqual(at.session_state["selected"]["record_id"], "CHANGE-000002")
+         self.assertIn(":gray-badge[1]", texts(at.main.markdown))
+         self.assertEqual(len([c for c in stub.calls if c[0] == "outline"]), outline_calls)  # cached, no refetch
+-        at.main.radio(key="f_preset").set_value("important")
++        at.main.radio(key="f_preset").set_value("review")  # no flagged item is Added
+         at.run()
+         self.assertEqual(tree_keys(at), [])
+         self.assertNotIn("selected", at.session_state)
+diff --git a/tests/phase2/test_viewer_outline.py b/tests/phase2/test_viewer_outline.py
+index b911c52..f2a67dd 100644
+--- a/tests/phase2/test_viewer_outline.py
++++ b/tests/phase2/test_viewer_outline.py
+@@ -362,6 +362,49 @@ class HandMadeTests(unittest.TestCase):
+         self.assertEqual((retired["side"], retired["title"], retired["change_count"]), ("old", "Retired clause", 1))
+         self.assertEqual(retired["items"][0]["section_path"], ["Retired clause"])
+ 
++    def test_repeated_title_merges_only_under_the_same_parent(self):
++        # Review finding: a deleted item under old "AT 4.1 / Erläuterungen" was shown under
++        # "AT 3.2 / Erläuterungen", because old sections merged with the first new section of that title.
++        def doc(prefix):
++            return [_section(f"{prefix}1", "AT 3.2 Prozesse", 1), _section(f"{prefix}2", "Erläuterungen", 2, f"{prefix}1", True),
++                    _section(f"{prefix}3", "AT 4.1 Risikotragfähigkeit", 1),
++                    _section(f"{prefix}4", "Erläuterungen", 2, f"{prefix}3", True)]
++        _write(self.out, "new", _structured(doc("N"), {"NE2": "N2", "NE4": "N4"}))
++        _write(self.out, "old", _structured(doc("O"), {"OE2": "O2", "OE4": "O4"}))
++        canonical = {"changes": [_change("C1", "DELETED", old="OE4"), _change("C2", "DELETED", old="OE2"),
++                                 _change("C3", "ADDED", new="NE4")]}
++        result = build_outline(self.out, canonical)
++        self.assertEqual([n["title"] for n in result["sections"]], ["AT 3.2 Prozesse", "AT 4.1 Risikotragfähigkeit"])
++        at32, at41 = (n["children"][0] for n in result["sections"])
++        self.assertEqual({i["record_id"] for i in at32["items"]}, {"C2"})
++        self.assertEqual({i["record_id"] for i in at41["items"]}, {"C1", "C3"})
++        self.assertEqual(at41["items"][0]["section_path"], ["AT 4.1 Risikotragfähigkeit", "Erläuterungen"])
++        self.assertTrue(all(n["side"] == "new" for n in _walk(result["sections"])))
++
++    def test_repeated_title_without_matching_parent_stays_old_only(self):
++        _write(self.out, "new", _structured(
++            [_section("N1", "A", 1), _section("N2", "Notes", 2, "N1", True),
++             _section("N3", "B", 1), _section("N4", "Notes", 2, "N3", True)], {}))
++        _write(self.out, "old", _structured(
++            [_section("O1", "C retired", 1), _section("O2", "Notes", 2, "O1", True)], {"OE": "O2"}))
++        result = build_outline(self.out, {"changes": [_change("C1", "DELETED", old="OE")]})
++        retired = result["sections"][-1]
++        self.assertEqual((retired["title"], retired["side"]), ("C retired", "old"))
++        self.assertEqual(retired["children"][0]["side"], "old")
++        self.assertEqual([i["record_id"] for i in retired["children"][0]["items"]], ["C1"])
++
++    def test_unique_title_still_merges_under_a_renamed_parent(self):
++        _write(self.out, "new", _structured(
++            [_section("N1", "AT 4 Neu benannt", 1), _section("N2", "AT 4.1 Risikotragfähigkeit", 2, "N1", True)], {}))
++        _write(self.out, "old", _structured(
++            [_section("O1", "AT 4 Alt benannt", 1), _section("O2", "AT 4.1 Risikotragfähigkeit", 2, "O1", True)],
++            {"OE": "O2"}))
++        result = build_outline(self.out, {"changes": [_change("C1", "DELETED", old="OE")]})
++        child = result["sections"][0]["children"][0]
++        self.assertEqual((child["title"], child["side"], [i["record_id"] for i in child["items"]]),
++                         ("AT 4.1 Risikotragfähigkeit", "new", ["C1"]))
++        self.assertEqual((result["sections"][1]["title"], result["sections"][1]["side"]), ("AT 4 Alt benannt", "old"))
++
+     def test_one_side_missing_still_builds_from_other(self):
+         _write(self.out, "old", _structured([_section("O1", "Only old")], {"OE": "O1"}))
+         canonical = {"changes": [_change("C1", "MODIFIED", old="OE", new="NE")]}

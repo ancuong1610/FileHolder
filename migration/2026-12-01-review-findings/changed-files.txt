@@ -1,0 +1,14 @@
+M	docs/KnowlesgeTranser Phase 1.md
+M	docs/contracts/view-endpoints.md
+A	docs/plans/2026-12-01-review-findings-fixes.md
+M	src/document_compare/phase1/stages/s09_movement.py
+M	src/document_compare/phase2/agent/help_de.py
+M	src/document_compare/phase2/agent/prompts.py
+M	src/document_compare/phase2/ui/README.md
+M	src/document_compare/phase2/ui/review.py
+M	src/document_compare/phase2/ui/texts.py
+M	src/document_compare/phase2/viewer/outline.py
+M	tests/integration/test_harness.py
+M	tests/phase1/test_structure_changes.py
+M	tests/phase2/test_ui_smoke.py
+M	tests/phase2/test_viewer_outline.py
