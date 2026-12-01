@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from document_compare.phase1.matching.element_types import matching_family, type_change_fields
-from document_compare.phase1.matching.impact import editorial_tokens, glyph_fold
+from document_compare.phase1.matching.impact import classify_impact, editorial_tokens, glyph_fold
 from document_compare.phase1.matching.moves import detect_moves, preceding_heading_order
 from document_compare.phase1.matching.reconciliation import reconcile_residuals
 from document_compare.phase1.matching.residual_proposals import (
@@ -624,6 +624,281 @@ def detect_paragraph_resegmentation(
     return groups
 
 
+# Split/merge with edits: 2-4 lone parts that appear verbatim and in order inside one lone,
+# edited paragraph on the other side become one grouped modification (always reviewed).
+# A heading between body parts may be one of the parts when the other side has that title
+# inline in the paragraph (a common DI difference for explanation titles).
+EDITED_RESEG_MIN_WHOLE_TOKENS = 8
+EDITED_RESEG_MIN_PART_TOKENS = 5
+EDITED_RESEG_MIN_HEADING_PART_TOKENS = 2
+EDITED_RESEG_MIN_COVERAGE = 0.3
+# Paragraph extended or shortened: a one-sided paragraph found verbatim inside exactly one
+# one-sided paragraph on the other side (and the only such paragraph inside it) is paired as
+# a reviewed modification instead of a separate deletion and addition.
+CONTAINED_PAIR_MIN_TOKENS = 8
+EDITED_RESEG_MAX_PARTS = 4
+# Reading-order window before a paired partner in which an extension run may start
+# (three parts plus page furniture at two page breaks).
+EDITED_RESEG_PARTNER_WINDOW = 20
+
+
+def detect_edited_paragraph_resegmentation(
+    candidates: list[dict[str, Any]], layout_ids: dict[str, set[str]],
+    anchors: dict[str, dict[int, str]] | None = None,
+    skippable_orders: dict[str, set[int]] | None = None,
+    consumed: set[str] | frozenset[str] = frozenset(),
+    first_index: int = 1,
+    paired_candidates: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Find 1:2-4 splits and 2-4:1 merges whose wording also changed.
+
+    ``paired_candidates`` (modified pairs) may extend a group: when a whole is already paired
+    with an adjacent body paragraph, the one-sided parts next to that partner that occur
+    verbatim in the whole join the pair (a three-way merge where matching kept only one part).
+
+    Only one-sided candidates (no partner) take part. Every part must occur verbatim, by
+    editorial tokens and in reading order, inside the whole; the parts must follow each other
+    (page furniture may lie between them), lie at most one page apart, include at least one body
+    paragraph and cover at least ``EDITED_RESEG_MIN_COVERAGE`` of the whole. A one-sided heading may be a part (an inline
+    title on the other side). A part claimed by two wholes, or a whole with two possible runs,
+    forms no group. Groups carry their real impact level and are routed to review when it is
+    ``content``; the heading context is recorded per element, not required to agree.
+    """
+    sides = ("old", "new")
+    skippable = {side: set((skippable_orders or {}).get(side) or ()) for side in sides}
+    lone = {side: {} for side in sides}
+    headings = {side: dict((anchors or {}).get(side, {})) for side in sides}
+    for candidate in candidates:
+        present = [side for side in sides if candidate.get(side)]
+        for side in sides:
+            element = candidate.get(side) or {}
+            order = reading_order(element)
+            if order is None or element.get("element_id") in layout_ids[side]:
+                continue
+            if element.get("element_type") in STRUCTURAL_TYPES and element.get("text"):
+                headings[side].setdefault(order, element["text"])
+            if (
+                len(present) == 1 and candidate["candidate_id"] not in consumed
+                and element.get("element_type") in BODY_PARAGRAPH_TYPES | STRUCTURAL_TYPES
+                and extraction_validation_state(element) == "ok"
+                and (element.get("text") or "").strip()
+            ):
+                lone[side][order] = candidate
+    heading_orders = {side: sorted(headings[side]) for side in sides}
+
+    def is_heading(side: str, order: int) -> bool:
+        return lone[side][order][side].get("element_type") in STRUCTURAL_TYPES
+
+    def heading_key(side: str, order: int) -> str | None:
+        text = headings[side].get(preceding_heading_order(heading_orders[side], order))
+        if not heading_orders[side]:
+            element = lone[side][order][side]
+            text = (element.get("provisional_anchor_context") or {}).get("nearest_anchor_key")
+        return glyph_fold(text).casefold() if text else None
+
+    def next_order(side: str, order: int) -> int:
+        order += 1
+        while order in skippable[side] and order not in lone[side]:
+            order += 1
+        return order
+
+    paired = {side: {} for side in sides}   # whole order -> (pair candidate, partner order)
+    for candidate in paired_candidates or []:
+        if candidate["candidate_id"] in consumed or not (candidate.get("old") and candidate.get("new")):
+            continue
+        orders = {side: reading_order(candidate[side]) for side in sides}
+        if None in orders.values() or any(
+            candidate[side].get("element_type") not in BODY_PARAGRAPH_TYPES
+            or extraction_validation_state(candidate[side]) != "ok" for side in sides
+        ):
+            continue
+        for side, other in (("old", "new"), ("new", "old")):
+            paired[side][orders[side]] = (candidate, orders[other])
+    tokens = {side: {order: editorial_tokens(c[side]["text"]) for order, c in lone[side].items()} for side in sides}
+    keys = {side: {order: heading_key(side, order) for order in lone[side]} for side in sides}
+    proposals = []
+    for whole_side, part_side, kind in (("old", "new", "paragraph_split"), ("new", "old", "paragraph_merge")):
+        wholes = [(order, candidate, None) for order, candidate in lone[whole_side].items()]
+        wholes += [(order, candidate, partner) for order, (candidate, partner) in paired[whole_side].items()]
+        for whole_order, whole, partner_order in sorted(wholes, key=lambda item: item[0]):
+            whole_tokens = (tokens[whole_side][whole_order] if partner_order is None
+                            else editorial_tokens(whole[whole_side]["text"]))
+            if (partner_order is None and is_heading(whole_side, whole_order)) \
+                    or len(whole_tokens) < EDITED_RESEG_MIN_WHOLE_TOKENS:
+                continue
+            haystack = " " + " ".join(whole_tokens) + " "
+            vocabulary = set(whole_tokens)
+            runs = []
+            for start in sorted(lone[part_side]):
+                # Cheap filters before any substring search: the start part's first token must
+                # occur in the whole, and an extension run must start near the paired partner.
+                start_tokens = tokens[part_side][start]
+                if not start_tokens or (start_tokens[0] not in vocabulary and not is_heading(part_side, start)):
+                    continue
+                if partner_order is not None and not (
+                    partner_order - EDITED_RESEG_PARTNER_WINDOW <= start <= next_order(part_side, partner_order)
+                ):
+                    continue
+                run, position, order = [], 0, start
+                first_page = lone[part_side][start][part_side].get("primary_page")
+                while order in lone[part_side] and len(run) < EDITED_RESEG_MAX_PARTS:
+                    part_tokens = tokens[part_side][order]
+                    page = lone[part_side][order][part_side].get("primary_page")
+                    heading = is_heading(part_side, order)
+                    minimum = EDITED_RESEG_MIN_HEADING_PART_TOKENS if heading else EDITED_RESEG_MIN_PART_TOKENS
+                    if isinstance(page, int) and isinstance(first_page, int) and abs(page - first_page) > 1:
+                        break
+                    if len(part_tokens) < minimum and not heading:
+                        break
+                    found = (haystack.find(" " + " ".join(part_tokens) + " ", position)
+                             if len(part_tokens) >= minimum else -1)
+                    if found < 0:
+                        # A title between two parts that the whole dropped stays its own change;
+                        # one such heading may be stepped over, never a body paragraph.
+                        after = next_order(part_side, order)
+                        if run and is_heading(part_side, order) and after in lone[part_side] \
+                                and not is_heading(part_side, after):
+                            order = after
+                            if haystack.find(" " + " ".join(tokens[part_side][order]) + " ", position) >= 0:
+                                continue
+                        break
+                    run.append(order)
+                    position = found + len(" ".join(part_tokens)) + 1
+                    order = next_order(part_side, order)
+                covered = sum(len(tokens[part_side][o]) for o in run)
+                if not run or all(is_heading(part_side, o) for o in run):
+                    continue
+                if partner_order is None:
+                    if len(run) >= 2 and covered / len(whole_tokens) >= EDITED_RESEG_MIN_COVERAGE:
+                        runs.append(run)
+                elif len(run) < EDITED_RESEG_MAX_PARTS and (
+                    run[0] == next_order(part_side, partner_order) or next_order(part_side, run[-1]) == partner_order
+                ):
+                    # The paired partner is the edited part; the run must touch it.
+                    runs.append(sorted([*run, partner_order]))
+            # Keep only maximal runs (a run that starts inside another run is its tail).
+            runs = [run for run in runs if not any(set(run) < set(other) for other in runs)]
+            if partner_order is not None and len(runs) == 2:
+                # Parts on both sides of the paired partner form one group.
+                union = sorted(set(runs[0]) | set(runs[1]))
+                if len(union) <= EDITED_RESEG_MAX_PARTS:
+                    runs = [union]
+            if len(runs) != 1:
+                continue
+            parts = [lone[part_side][order] if order in lone[part_side] else whole for order in runs[0]]
+            joined = " ".join(part[part_side]["text"] for part in parts)
+            old_text, new_text = (whole[whole_side]["text"], joined) if whole_side == "old" else (joined, whole[whole_side]["text"])
+            elements = {whole_side: [whole[whole_side]], part_side: [part[part_side] for part in parts]}
+            proposals.append({
+                "kind": kind,
+                "old_elements": elements["old"],
+                "new_elements": elements["new"],
+                "source_candidate_ids": sorted({whole["candidate_id"], *(part["candidate_id"] for part in parts)}),
+                **({"extends_pair_candidate_id": whole["candidate_id"]} if partner_order is not None else {}),
+                "impact_level": classify_impact(old_text, new_text)["level"],
+                "contained_parts": True,
+                "nearest_heading_keys": {
+                    whole_side: [keys[whole_side].get(whole_order)],
+                    part_side: [keys[part_side].get(order) for order in runs[0]],
+                },
+            })
+    counts = Counter(cid for item in proposals for cid in item["source_candidate_ids"])
+    groups = []
+    for item in proposals:
+        if all(counts[cid] == 1 for cid in item["source_candidate_ids"]):
+            groups.append({**item, "candidate_id": f"PARAGRAPH-RESEG-{first_index + len(groups):06d}"})
+    return groups
+
+
+def detect_contained_paragraph_pairs(
+    candidates: list[dict[str, Any]], layout_ids: dict[str, set[str]],
+    consumed: set[str] | frozenset[str] = frozenset(), first_index: int = 1,
+) -> list[dict[str, Any]]:
+    """Pair a one-sided paragraph with the one-sided paragraph that contains it verbatim.
+
+    The shorter text (at least ``CONTAINED_PAIR_MIN_TOKENS`` editorial tokens) must occur as a
+    contiguous token run in exactly one longer one-sided paragraph on the other side, and that
+    paragraph must contain no other such text (several contained parts are a split/merge, see
+    :func:`detect_edited_paragraph_resegmentation`). Pairs are ``MODIFIED_REVIEW`` candidates:
+    shown as a modification with a token diff and always reviewed.
+    """
+    from document_compare.phase1.stages.s08_candidates import build_representation_diffs
+
+    lone = {"old": [], "new": []}
+    for candidate in candidates:
+        present = [side for side in ("old", "new") if candidate.get(side)]
+        if len(present) != 1 or candidate["candidate_id"] in consumed:
+            continue
+        side = present[0]
+        element = candidate[side]
+        if (
+            element.get("element_id") in layout_ids[side]
+            or element.get("element_type") not in BODY_PARAGRAPH_TYPES
+            or extraction_validation_state(element) != "ok"
+        ):
+            continue
+        tokens = editorial_tokens(element.get("text") or "")
+        if tokens:
+            lone[side].append((candidate, tokens, " " + " ".join(tokens) + " "))
+
+    hosts: dict[str, list[tuple[str, Any]]] = defaultdict(list)   # short candidate -> hosts
+    guests: dict[str, list[str]] = defaultdict(list)              # host candidate -> shorts
+    by_id = {}
+    # Index longer texts by token so each short text is only searched in plausible hosts.
+    postings = {side: defaultdict(set) for side in ("old", "new")}
+    for side in ("old", "new"):
+        for index, (_, long_tokens, _) in enumerate(lone[side]):
+            for token in set(long_tokens):
+                postings[side][token].add(index)
+    for short_side, long_side in (("old", "new"), ("new", "old")):
+        for short, short_tokens, short_text in lone[short_side]:
+            if len(short_tokens) < CONTAINED_PAIR_MIN_TOKENS:
+                continue
+            plausible = set.intersection(*(postings[long_side].get(token, set()) for token in set(short_tokens)))
+            for index in sorted(plausible):
+                long, long_tokens, long_text = lone[long_side][index]
+                if len(long_tokens) > len(short_tokens) and short_text in long_text:
+                    hosts[short["candidate_id"]].append((long["candidate_id"], short_side))
+                    guests[long["candidate_id"]].append(short["candidate_id"])
+                    by_id[short["candidate_id"]], by_id[long["candidate_id"]] = (short, short_tokens), (long, long_tokens)
+    pairs = []
+    for short_id, found in sorted(hosts.items()):
+        if len(found) != 1:
+            continue
+        long_id, short_side = found[0]
+        if guests[long_id] != [short_id] or long_id in hosts:
+            continue
+        (short, short_tokens), (long, long_tokens) = by_id[short_id], by_id[long_id]
+        old_candidate, new_candidate = (short, long) if short_side == "old" else (long, short)
+        old, new = old_candidate["old"], new_candidate["new"]
+        candidate_id = f"CONTAINED-REVIEW-{first_index + len(pairs):06d}"
+        coverage = round(len(short_tokens) / len(long_tokens), 6)
+        pairs.append({
+            "candidate_id": candidate_id,
+            "candidate_type": "MODIFIED_REVIEW",
+            "source_match_id": candidate_id,
+            "match_type": "contained_text_alignment_review",
+            "match_method": "verbatim_token_containment",
+            "similarity": coverage,
+            "similarity_evidence": {"score": coverage, "token_containment": 1.0, "length_ratio": coverage},
+            "candidate_retrieval_method": "one_sided_residual_containment",
+            **type_change_fields(old, new),
+            "old": old,
+            "new": new,
+            "needs_review": True,
+            "review_reasons": [
+                "paragraph_extended_old_text_retained" if short_side == "old"
+                else "paragraph_shortened_new_text_retained"
+            ],
+            "context_is_authoritative_hierarchy": False,
+            "movement_classification": None,
+            "token_diff": build_representation_diffs(old, new),
+            "comparison_token_equivalent": False,
+            "source_candidate_ids": sorted([old_candidate["candidate_id"], new_candidate["candidate_id"]]),
+        })
+    return pairs
+
+
 def annotate_residuals(
     remaining_deleted: list[dict[str, Any]],
     remaining_added: list[dict[str, Any]],
@@ -856,6 +1131,15 @@ def main() -> None:
         anchors,
         page_break_orders,
     )
+    paragraph_groups += detect_edited_paragraph_resegmentation(
+        remaining_deleted + remaining_added,
+        layout_ids,
+        anchors,
+        page_break_orders,
+        consumed={cid for group in paragraph_groups for cid in group["source_candidate_ids"]},
+        first_index=len(paragraph_groups) + 1,
+        paired_candidates=comparison_candidates["modified"] + comparison_candidates["modified_review"],
+    )
 
     protected_deleted_ids = {
         candidate["candidate_id"]
@@ -902,8 +1186,13 @@ def main() -> None:
     # release both its candidates or return an unconsumed partner to residuals.
     modified = comparison_candidates["modified"]
     modified_review = comparison_candidates["modified_review"]
+    contained_pairs = detect_contained_paragraph_pairs(
+        remaining_deleted + remaining_added,
+        layout_ids,
+        consumed={cid for group in paragraph_groups for cid in group["source_candidate_ids"]},
+    )
     previous = {}
-    if paragraph_groups:
+    if paragraph_groups or contained_pairs:
         previous = {
             "modified": modified,
             "modified_review": modified_review,
@@ -914,8 +1203,10 @@ def main() -> None:
             "resegmentation_review": resegmentation_pairs,
         }
         consumed = {cid for group in paragraph_groups for cid in group["source_candidate_ids"]}
+        consumed |= {cid for pair in contained_pairs for cid in pair["source_candidate_ids"]}
         modified = [item for item in modified if item["candidate_id"] not in consumed]
         modified_review = [item for item in modified_review if item["candidate_id"] not in consumed]
+        modified_review = modified_review + contained_pairs
 
         kept_pairs = []
         for pair in resegmentation_pairs:

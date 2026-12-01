@@ -445,5 +445,23 @@ class TableLocationTests(unittest.TestCase):
         self.assertFalse(result["needs_review"])
 
 
+class ReviewReasonPriorityTest(unittest.TestCase):
+    def test_specific_paragraph_reasons_win_over_general_case_type(self):
+        from document_compare.phase2.ui import texts
+        from document_compare.phase2.viewer.locations import review_reason
+        cases = {
+            ("ambiguous_modified_pair", "paragraph_extended_old_text_retained"): "Paragraph extended, previous text retained",
+            ("ambiguous_modified_pair", "paragraph_shortened_new_text_retained"): "Paragraph shortened, remaining text unchanged",
+            ("paragraph_merge", "paragraph_resegmentation_with_content_change"): "Paragraph split or merged and edited",
+            ("ambiguous_modified_pair", "no_shared_provisional_anchor_evidence"):
+                "Short or ambiguous change \u2014 LLM could not decide",
+        }
+        for (case, reason), expected in cases.items():
+            with self.subTest(reason=reason):
+                shown = review_reason({"resolution": {"case_type": case, "review_reasons": [reason]}})
+                self.assertEqual(shown, expected)
+                self.assertIn(shown, texts.REVIEW_REASONS)
+
+
 if __name__ == "__main__":
     unittest.main()

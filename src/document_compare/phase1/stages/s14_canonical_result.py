@@ -1097,8 +1097,39 @@ def _block_source(movement: dict[str, Any], side: str, structure_dir: Path | Non
     }, False
 
 
+def _section_tree(structure_dir: Path | None, side: str) -> tuple[dict[str, str], dict[str, str]]:
+    """Element -> section and section -> known parent from the Stage 05 structure (empty if absent)."""
+    if structure_dir is None or not (path := structure_dir / f"{side}_document_structured.json").is_file():
+        return {}, {}
+    evidence = load_json(path)["document"].get("structure_evidence") or {}
+    section_of = {
+        element_id: member["section_id"]
+        for element_id, member in ((evidence.get("membership") or {}).get("by_element") or {}).items()
+        if member.get("section_id")
+    }
+    parent_of = {
+        section["section_id"]: section["parent_section_id"]
+        for section in evidence.get("sections") or []
+        if section.get("parent_known") is True and section.get("parent_section_id")
+    }
+    return section_of, parent_of
+
+
+def _inside(section_id: str | None, ancestor_id: str | None, parent_of: dict[str, str]) -> bool:
+    """True when ``section_id`` is a strict subsection of ``ancestor_id``."""
+    seen = set()
+    current = parent_of.get(section_id) if section_id else None
+    while current is not None and current not in seen:
+        if current == ancestor_id:
+            return True
+        seen.add(current)
+        current = parent_of.get(current)
+    return False
+
+
 def _build_change_blocks(
     changes: list[dict[str, Any]], sources: dict[str, tuple],
+    sections: dict[str, tuple[dict[str, str], dict[str, str]]] | None = None,
 ) -> list[dict[str, Any]]:
     blocks = []
 
@@ -1143,6 +1174,8 @@ def _build_change_blocks(
         if len(by_element) < 3:
             continue
         elements, layout, headings, _ = sources[side]
+        section_of, parent_of = (sections or {}).get(side) or ({}, {})
+        block_section = None
         ordered = sorted(
             (element for element in elements if reading_order(element) is not None),
             key=reading_order,
@@ -1155,16 +1188,24 @@ def _build_change_blocks(
             if element_id in layout or is_layout(element):
                 continue
             heading_text = headings.get(reading_order(element))
+            is_heading = bool(heading_text) or element.get("element_type") in STRUCTURAL_TYPES
             item = by_element.get(element_id)
             if item is None or element.get("element_type") == "table":
                 add_block(run, anchor, contains_heading, side, change_type)
                 run = []
                 contains_heading = False
             else:
+                if is_heading and run and not _inside(section_of.get(element_id), block_section, parent_of):
+                    # A member heading of another section starts a new block, so one block never
+                    # spans two sections. Subsections of the block's own section stay in it.
+                    add_block(run, anchor, contains_heading, side, change_type)
+                    run = []
+                    contains_heading = False
                 if not run:
-                    anchor = heading
+                    anchor = (heading_text or element.get("text") or heading) if is_heading else heading
+                    block_section = section_of.get(element_id)
                 run.append(item)
-                contains_heading |= bool(heading_text) or element.get("element_type") in STRUCTURAL_TYPES
+                contains_heading |= is_heading
             heading = heading_text or heading
         add_block(run, anchor, contains_heading, side, change_type)
     return blocks
@@ -1577,7 +1618,8 @@ def build_comparison_result(
     _preserve_previous_identities(movement, tables, routing, changes, review_queue, non_semantic_events)
     moves = _canonical_moves(movement, changes)
     sources = {side: _block_source(movement, side, structure_dir) for side in ("old", "new")}
-    change_blocks = _build_change_blocks(changes, sources)
+    sections = {side: _section_tree(structure_dir, side) for side in ("old", "new")}
+    change_blocks = _build_change_blocks(changes, sources, sections)
     exact_path = structure_dir / "exact_element_matches.json" if structure_dir is not None else None
     exact_matches = load_json(exact_path).get("matches") or [] if exact_path and exact_path.is_file() else []
     page_changes = _build_page_changes(

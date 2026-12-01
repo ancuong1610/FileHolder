@@ -60,8 +60,13 @@ uses it for residual pairing. A pair with differing source types records
 type change is unchanged content. For modified pairs, Stage 14 adds
 `element_type_changed` to the normal impact kinds.
 
-Stage 05 records the furniture evidence path as `role_supported` or
-`recurrence_edge_only`. The second path requires normalized text of at most
+Stage 05 records the furniture evidence path as `role_supported`,
+`pervasive_edge` or `recurrence_edge_only`. `pervasive_edge` covers a line of at
+most twelve words, once per page on at least 90% of physical pages (and at
+least five pages), with at least 90% of occurrences in one top or bottom edge
+band and no DI heading role. It is excluded from matching without confirmation
+by the other document (e.g. a logo caption that only one version prints). The
+`recurrence_edge_only` path requires normalized text of at most
 40 characters and five words, at most one occurrence per page, and occurrence
 on at least five pages and 30% of physical pages. At least 90% of all
 occurrences must share a top or bottom edge band, and every occurrence must
@@ -69,9 +74,32 @@ be free of a DI heading role. A polygon must fit the page bounds in either the
 reported or rotated coordinate frame to count as recurrence edge evidence.
 A `recurrence_edge_only` record becomes a layout member and is excluded from
 matching only when the other document derives furniture with the same group key
-using either evidence path. Without corroboration, the record carries
+using any evidence path. Without corroboration, the record carries
 `exclusion_confirmed_by_other_document: false` and the text stays comparable.
 Source roles, types, text and IDs remain available in the structured document.
+
+## Prose layout tables
+
+Stage 03 classifies each DI table in `table_layout` (`kind`, `column_count`,
+`words`, `prose_word_share`, `short_cell_share`). `prose_layout` means at most
+three columns, at least 40 words, at least 60% of words in cells of 20 or more
+words and at most 50% of non-empty cells under five words. Its paragraphs stay
+comparable (`layout_table_id`, no `represented_by_table_id`), the table element
+is ineligible with `prose_layout_table_compared_as_paragraphs`, and Stage 10
+does not compare it as a table. `data` tables keep the previous behaviour.
+Artifacts produced before this field existed are read as `data`.
+
+## Split and merge with edits
+
+Stage 09 groups a paragraph split or merge whose wording also changed into one
+`paragraph_split`/`paragraph_merge` record (`contained_parts: true`) when every
+part occurs verbatim and in order inside the whole; see the Knowledge Transfer
+for the bounds. Such a group keeps its real impact level and, when `content`,
+is routed to review with `paragraph_resegmentation_with_content_change`. A
+one-sided paragraph found verbatim inside exactly one longer one-sided
+paragraph becomes a `CONTAINED-REVIEW-…` `modified_review` candidate with review
+reason `paragraph_extended_old_text_retained` or
+`paragraph_shortened_new_text_retained`. Nothing is accepted automatically.
 
 ## Section parent evidence
 
@@ -234,8 +262,12 @@ for these rules is limited to synthetic probes and regression fixtures.
 Stage 14 records maximal runs of at least three visible additions on the NEW
 side or deletions on the OLD side. Layout and furniture are skipped. An
 intervening body element outside the run, including a surviving heading or a
-table, ends the run. Blocks record the preceding heading, member IDs in reading
-order, page numbers and whether the run includes a heading. The
+table, ends the run. A changed heading that is not a subsection of the run's own
+section (Stage 05 section tree) starts a new run, so a block never spans two
+sections; without a section tree every changed heading starts a new run. Blocks
+record an anchor heading (the block's own first member when it is a heading,
+otherwise the preceding heading), member IDs in reading order, page numbers and
+whether the run includes a heading. The
 `changes` list retains every member with its original identity and an additive
 `block_id`.
 

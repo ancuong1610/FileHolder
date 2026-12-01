@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 VALIDATOR = ROOT / "tools" / "harness" / "validate.py"
 KNOWLEDGE_TRANSFER = ROOT / "docs" / "KnowlesgeTranser Phase 1.md"
 KNOWLEDGE_TRANSFER_SHA256 = (
-    "8c24c8eb9f613e475483f634d77191759071403454271db2666c439bfa415f7a"
+    "6078eb727d1fe2b6034f375659957d2959de9cc8c6ba82bb47f437eb18a51ff7"
 )
 SKILL_IDS = (
     "bbk-plan",

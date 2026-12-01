@@ -156,11 +156,22 @@ def _humanize(text: Any) -> str:
     return plain[:1].upper() + plain[1:]
 
 
+# Specific review reasons that explain a record better than its general case type.
+_PRIORITY_REASONS = {
+    "paragraph_resegmentation_with_content_change": "Paragraph split or merged and edited",
+    "paragraph_extended_old_text_retained": "Paragraph extended, previous text retained",
+    "paragraph_shortened_new_text_retained": "Paragraph shortened, remaining text unchanged",
+}
+
+
 def review_reason(record: dict[str, Any]) -> str | None:
     """Plain-words reason a record needs review (None when the record names none)."""
     resolution = record.get("resolution") if isinstance(record.get("resolution"), dict) else {}
     cases = [c for c in (record.get("case_type"), resolution.get("case_type")) if isinstance(c, str) and c]
     reasons = [r for key in (resolution, record) for r in (key.get("review_reasons") or []) if isinstance(r, str) and r]
+    for name in reasons:
+        if name in _PRIORITY_REASONS:
+            return _PRIORITY_REASONS[name]
     for name in cases + reasons:
         if name in _REASONS:
             return _REASONS[name]

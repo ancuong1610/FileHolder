@@ -42,6 +42,18 @@ STEP3_VERSION = "3.0.0"
 REQUIRE_VALIDATION_REPORTS = True
 TABLE_PARAGRAPH_OVERLAP_THRESHOLD = 0.50
 
+# A DI "table" that is really a prose layout (e.g. text | explanations in columns) is compared
+# through its paragraphs, not as a table. A layout table has at most three columns, most of its
+# words sit in long prose cells and at most half of its non-empty cells are short. Tables of
+# contents and data tables (field names, codes, page numbers: many short cells) stay tables.
+PROSE_LAYOUT_TABLE_MAX_COLUMNS = 3
+PROSE_LAYOUT_TABLE_MIN_WORDS = 40
+PROSE_LAYOUT_TABLE_PROSE_CELL_WORDS = 20
+PROSE_LAYOUT_TABLE_MIN_PROSE_SHARE = 0.60
+PROSE_LAYOUT_TABLE_SHORT_CELL_WORDS = 5
+PROSE_LAYOUT_TABLE_MAX_SHORT_CELL_SHARE = 0.50
+PROSE_LAYOUT_TABLE_EXCLUSION = "prose_layout_table_compared_as_paragraphs"
+
 
 # ---- workspace configuration ----
 def document_config(project_root: Path) -> dict[str, dict[str, Any]]:
@@ -360,6 +372,32 @@ def build_table_element(table: dict[str, Any], *, table_index: int, prefix: str,
     }
 
 
+def classify_table_layout(table_element: dict[str, Any]) -> dict[str, Any]:
+    """``prose_layout`` when a DI table is two-column running text, else ``data``."""
+    table = table_element.get("table") or {}
+    columns = table.get("column_count")
+    cell_words = [len((cell.get("text") or "").split()) for cell in table.get("cells") or []]
+    total = sum(cell_words)
+    prose = sum(words for words in cell_words if words >= PROSE_LAYOUT_TABLE_PROSE_CELL_WORDS)
+    share = prose / total if total else 0.0
+    non_empty = [words for words in cell_words if words]
+    short_share = (sum(words < PROSE_LAYOUT_TABLE_SHORT_CELL_WORDS for words in non_empty) / len(non_empty)
+                   if non_empty else 1.0)
+    is_layout = (
+        isinstance(columns, int) and 0 < columns <= PROSE_LAYOUT_TABLE_MAX_COLUMNS
+        and total >= PROSE_LAYOUT_TABLE_MIN_WORDS
+        and share >= PROSE_LAYOUT_TABLE_MIN_PROSE_SHARE
+        and short_share <= PROSE_LAYOUT_TABLE_MAX_SHORT_CELL_SHARE
+    )
+    return {
+        "kind": "prose_layout" if is_layout else "data",
+        "column_count": columns,
+        "words": total,
+        "prose_word_share": round(share, 4),
+        "short_cell_share": round(short_share, 4),
+    }
+
+
 def find_overlapping_table_id(paragraph_regions: list[dict[str, Any]], table_elements: list[dict[str, Any]]) -> str | None:
     best_id, best_ratio = None, 0.0
     for paragraph_region in paragraph_regions:
@@ -380,6 +418,11 @@ def build_paragraph_element(paragraph: dict[str, Any], *, paragraph_index: int, 
     evidence = heading_evidence(text, role)
     element_type = derive_paragraph_type(text, role, evidence)
     represented_by_table_id = find_overlapping_table_id(regions, table_elements)
+    layout_table_id = None
+    by_id = {table["element_id"]: table for table in table_elements}
+    if represented_by_table_id and (by_id[represented_by_table_id].get("table_layout") or {}).get("kind") == "prose_layout":
+        # The paragraph is the comparable text of a prose layout table.
+        layout_table_id, represented_by_table_id = represented_by_table_id, None
 
     exclusion_reasons: list[str] = []
     if element_type == "header":
@@ -410,6 +453,7 @@ def build_paragraph_element(paragraph: dict[str, Any], *, paragraph_index: int, 
         "structure_status": "not_inferred_in_step_3",
         "inside_table": represented_by_table_id is not None,
         "represented_by_table_id": represented_by_table_id,
+        **({"layout_table_id": layout_table_id} if layout_table_id else {}),
         "comparison_eligible": not exclusion_reasons,
         "exclusion_reasons": exclusion_reasons,
         "extraction_validation": validation_for_pages(element_page_numbers(regions), page_validation),
@@ -522,6 +566,12 @@ def build_internal_document(raw: dict[str, Any], report: dict[str, Any] | None, 
         build_table_element(table, table_index=index, prefix=prefix, page_validation=page_validation, word_offsets=word_offsets, words=words)
         for index, table in enumerate(raw.get("tables") or [])
     ]
+    for table_element in table_elements:
+        layout = classify_table_layout(table_element)
+        table_element["table_layout"] = layout
+        if layout["kind"] == "prose_layout":
+            table_element["exclusion_reasons"] = [PROSE_LAYOUT_TABLE_EXCLUSION]
+            table_element["comparison_eligible"] = False
     paragraph_elements = [
         build_paragraph_element(paragraph, paragraph_index=index, prefix=prefix, table_elements=table_elements, page_validation=page_validation, word_offsets=word_offsets, words=words)
         for index, paragraph in enumerate(raw.get("paragraphs") or [])
@@ -540,6 +590,8 @@ def build_internal_document(raw: dict[str, Any], report: dict[str, Any] | None, 
         "comparison_eligible_elements": sum(element["comparison_eligible"] for element in elements),
         "comparison_excluded_elements": sum(not element["comparison_eligible"] for element in elements),
         "inside_table_paragraphs": sum(element["inside_table"] for element in paragraph_elements),
+        "prose_layout_tables": sum((element.get("table_layout") or {}).get("kind") == "prose_layout" for element in table_elements),
+        "prose_layout_table_paragraphs": sum(bool(element.get("layout_table_id")) for element in paragraph_elements),
         "elements_requiring_extraction_review": sum(element["extraction_validation"]["requires_extraction_review"] for element in elements),
         "di_paragraph_roles": dict(Counter(element.get("original_role") or "unlabeled" for element in paragraph_elements)),
         "heading_evidence_statuses": dict(Counter(evidence["status"] for evidence in paragraph_evidence)),

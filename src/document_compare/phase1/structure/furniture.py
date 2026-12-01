@@ -41,6 +41,12 @@ RECURRENCE_EDGE_MIN_PAGES = 5
 RECURRENCE_EDGE_MIN_PAGE_SHARE = 0.30
 RECURRENCE_EDGE_MAX_CHARACTERS = 40
 RECURRENCE_EDGE_MAX_WORDS = 5
+# A line on nearly every page, once per page and at one page edge, is page furniture even
+# when the other document does not repeat it (e.g. a caption under a logo). This path needs
+# no confirmation by the other document; it is stricter on coverage instead of on length.
+PERVASIVE_EDGE_MIN_PAGE_SHARE = 0.90
+PERVASIVE_EDGE_MIN_PAGES = 5
+PERVASIVE_EDGE_MAX_WORDS = 12
 HEADING_ROLES = {"title", "sectionHeading"}
 
 WHITESPACE = re.compile(r"\s+")
@@ -147,11 +153,10 @@ def _record(
         "evidence_path": evidence_path,
         **({"exclusion_confirmed_by_other_document": False}
            if evidence_path == "recurrence_edge_only" else {}),
-        "reason": (
-            "recurring_text_with_supporting_layout_role_cohort_and_page_edge_geometry"
-            if evidence_path == "role_supported"
-            else "short_text_recurring_once_per_page_at_shared_page_edge"
-        ),
+        "reason": {
+            "role_supported": "recurring_text_with_supporting_layout_role_cohort_and_page_edge_geometry",
+            "pervasive_edge": "text_recurring_once_on_nearly_every_page_at_shared_page_edge",
+        }.get(evidence_path, "short_text_recurring_once_per_page_at_shared_page_edge"),
         "group_key": key,
         "evidence": {
             "occurrence_count": occurrence_count,
@@ -255,8 +260,27 @@ def classify_derived_furniture(document: dict[str, Any]) -> dict[str, Any]:
             and len(layout_edge) >= FURNITURE_MIN_SUPPORTING_ROLE_OCCURRENCES
             and len(layout_edge_pages) >= FURNITURE_MIN_SUPPORTING_ROLE_PAGES
         )
+        pervasive = (
+            len(key.split()) <= PERVASIVE_EDGE_MAX_WORDS
+            and len(pages) >= max(PERVASIVE_EDGE_MIN_PAGES, PERVASIVE_EDGE_MIN_PAGE_SHARE * len(physical_pages))
+            and len(pages) == occurrence_count
+            and pages <= physical_pages
+            and not any(element.get("original_role") in HEADING_ROLES for element in occurrences)
+        )
+        if pervasive:
+            pervasive_geometry = [
+                (element, band)
+                for element in occurrences
+                if (band := _edge_band(element, sizes, validate_frame=True)) is not None
+            ]
+            pervasive_band, pervasive_count = next(
+                iter(Counter(band for _, band in pervasive_geometry).most_common(1)), (None, 0))
+            pervasive = pervasive_count / occurrence_count >= FURNITURE_EDGE_MIN_SHARE
         if role_supported:
             evidence_path = "role_supported"
+        elif pervasive:
+            geometry, dominant_band, dominant_count = pervasive_geometry, pervasive_band, pervasive_count
+            evidence_path = "pervasive_edge"
         elif (
             len(key) <= RECURRENCE_EDGE_MAX_CHARACTERS
             and len(key.split()) <= RECURRENCE_EDGE_MAX_WORDS
@@ -318,10 +342,13 @@ def classify_derived_furniture(document: dict[str, Any]) -> dict[str, Any]:
             "recurrence_edge_min_page_share": RECURRENCE_EDGE_MIN_PAGE_SHARE,
             "recurrence_edge_max_characters": RECURRENCE_EDGE_MAX_CHARACTERS,
             "recurrence_edge_max_words": RECURRENCE_EDGE_MAX_WORDS,
+            "pervasive_edge_min_page_share": PERVASIVE_EDGE_MIN_PAGE_SHARE,
+            "pervasive_edge_min_pages": PERVASIVE_EDGE_MIN_PAGES,
+            "pervasive_edge_max_words": PERVASIVE_EDGE_MAX_WORDS,
         },
         "limitations": [
             "derived_furniture_is_a_hypothesis_not_an_authoritative_role",
-            "requires_role_supported_or_recurrence_edge_only_evidence",
+            "requires_role_supported_pervasive_edge_or_recurrence_edge_only_evidence",
             "same_text_body_occurrences_outside_the_shared_edge_band_are_not_classified",
             "raw_roles_types_text_spans_and_ids_are_preserved_unchanged",
         ],

@@ -13,6 +13,7 @@ from document_compare.phase1.stages.s14_canonical_result import build_comparison
 from document_compare.phase1.structure.furniture import (
     classify_derived_furniture,
     confirm_furniture_exclusions,
+    furniture_exclusion_ids,
 )
 from document_compare.phase1.structure.reconstruction import build_structure_evidence
 
@@ -229,6 +230,54 @@ class FurnitureTest(unittest.TestCase):
     def test_heading_role_on_any_occurrence_blocks_role_free_path(self):
         elements = self._repeat(count=9) + [_element("P-10", "BaFin", "heading", page=10)]
         self.assertEqual(classify_derived_furniture(_document(elements))["element_ids"], [])
+
+
+class PervasiveEdgeFurnitureTest(unittest.TestCase):
+    """Review finding: a logo caption on every old page (no DI role, 47 characters, absent in the
+    new document) became one DELETED change per page and glued blocks across sections."""
+
+    CAPTION = "Bundesamt fuer Beispielaufsicht und Musterverwaltung"  # > 40 characters
+
+    def _pages(self, text=None, *, count=12, y=3, page_count=12, **overrides):
+        elements = [_element(f"P-{page}", text or self.CAPTION, page=page, y=y, order=page)
+                    for page in range(1, count + 1)]
+        for element in elements:
+            element.update(overrides)
+        return _document(elements, page_count=page_count)
+
+    def test_line_on_every_page_is_furniture_without_other_document(self):
+        furniture = classify_derived_furniture(self._pages())
+        self.assertEqual(len(furniture["element_ids"]), 12)
+        record = furniture["by_element"]["P-1"]
+        self.assertEqual(record["evidence_path"], "pervasive_edge")
+        self.assertEqual(record["evidence"]["edge"], "top")
+        self.assertNotIn("exclusion_confirmed_by_other_document", record)
+        self.assertEqual(furniture_exclusion_ids(furniture), set(furniture["element_ids"]))
+        unrelated = classify_derived_furniture(_document([_element("X", "Anderer Text")]))
+        confirmed = confirm_furniture_exclusions(furniture, unrelated)
+        self.assertEqual(furniture_exclusion_ids(confirmed), set(furniture["element_ids"]))
+
+    def test_footer_on_ninety_percent_of_pages_qualifies(self):
+        furniture = classify_derived_furniture(self._pages(count=18, y=95, page_count=20))
+        self.assertEqual(len(furniture["element_ids"]), 18)
+        self.assertEqual(furniture["by_element"]["P-1"]["evidence"]["edge"], "bottom")
+
+    def test_long_line_below_ninety_percent_stays_comparable(self):
+        self.assertEqual(classify_derived_furniture(self._pages(count=10))["element_ids"], [])
+
+    def test_pervasive_path_keeps_every_other_guard(self):
+        twice = self._pages()
+        twice["elements"].append(_element("P-dup", self.CAPTION, page=2, y=4))
+        long_text = " ".join(f"Wort{index}" for index in range(13))
+        cases = {
+            "twice_on_a_page": twice,
+            "more_than_twelve_words": self._pages(long_text),
+            "middle_of_page": self._pages(y=60),
+            "heading_role": self._pages(element_type="heading", original_role="sectionHeading"),
+        }
+        for name, document in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(classify_derived_furniture(document)["element_ids"], [])
 
 
 class ListItemTypingTest(unittest.TestCase):

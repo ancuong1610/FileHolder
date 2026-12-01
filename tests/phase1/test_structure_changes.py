@@ -13,6 +13,8 @@ from time import perf_counter
 from document_compare.phase1.matching.moves import detect_moves
 from document_compare.phase1.stages.s09_movement import (
     OUTPUT_STAGE,
+    detect_contained_paragraph_pairs,
+    detect_edited_paragraph_resegmentation,
     detect_paragraph_resegmentation,
     load_page_break_orders,
 )
@@ -433,6 +435,88 @@ class PageBreakResegmentationTest(unittest.TestCase):
             (out / "old_document_structured.json").write_text(
                 json.dumps({"document": {"elements": elements}}), encoding="utf-8")
             self.assertEqual(load_page_break_orders(out, "old", {"D1"}), {2, 3, 4, 5, 6})
+
+
+class EditedResegmentationTest(unittest.TestCase):
+    """Review finding: paragraphs merged or split *and* edited showed as unrelated deletions and
+    additions although their text continues verbatim on the other side. Synthetic text only."""
+
+    A = "Das Institut hat die Risiken regelmäßig zu erfassen und zu bewerten."
+    B = "Die Ergebnisse sind der Geschäftsleitung zeitnah zu berichten."
+    EXTRA = "Zusätzlich ist eine jährliche Überprüfung durch die Revision vorgesehen."
+    NONE = {"old": set(), "new": set()}
+
+    def _lone(self, cid, side, order, text, element_type="paragraph", page=5):
+        return {"candidate_id": cid, side: _element(side.upper(), order, text, element_type=element_type, page=page)}
+
+    def test_merge_with_added_text_and_dropped_title_forms_one_reviewed_group(self):
+        candidates = [
+            self._lone("d1", "old", 10, self.A),
+            self._lone("d2", "old", 11, "Berichtspflichten", element_type="heading"),
+            self._lone("d3", "old", 12, self.B),
+            self._lone("a1", "new", 20, f"{self.A} {self.EXTRA} {self.B}"),
+        ]
+        group, = detect_edited_paragraph_resegmentation(candidates, self.NONE)
+        self.assertEqual(group["kind"], "paragraph_merge")
+        self.assertEqual(group["impact_level"], "content")
+        self.assertEqual([e["element_id"] for e in group["old_elements"]], ["OLD-10", "OLD-12"])
+        self.assertEqual(group["source_candidate_ids"], ["a1", "d1", "d3"])  # the dropped title stays a change
+
+    def test_split_needs_verbatim_parts_in_order(self):
+        whole = self._lone("d1", "old", 10, f"{self.A} {self.B} {self.EXTRA}")
+        in_order = [whole, self._lone("a1", "new", 20, self.A), self._lone("a2", "new", 21, self.B)]
+        group, = detect_edited_paragraph_resegmentation(in_order, self.NONE)
+        self.assertEqual(group["kind"], "paragraph_split")
+        swapped = [whole, self._lone("a1", "new", 20, self.B), self._lone("a2", "new", 21, self.A)]
+        self.assertEqual(detect_edited_paragraph_resegmentation(swapped, self.NONE), [])
+        edited = [whole, self._lone("a1", "new", 20, self.A), self._lone("a2", "new", 21, "Die Ergebnisse sind jährlich zu berichten.")]
+        self.assertEqual(detect_edited_paragraph_resegmentation(edited, self.NONE), [])
+
+    def test_body_paragraph_between_parts_or_far_pages_block_the_group(self):
+        whole = self._lone("d1", "old", 10, f"{self.A} {self.B} {self.EXTRA}")
+        between = [whole, self._lone("a1", "new", 20, self.A),
+                   self._lone("a9", "new", 21, "Ein ganz anderer Absatz ohne Bezug zum Ganzen hier."),
+                   self._lone("a2", "new", 22, self.B)]
+        self.assertEqual(detect_edited_paragraph_resegmentation(between, self.NONE), [])
+        far = [whole, self._lone("a1", "new", 20, self.A, page=5), self._lone("a2", "new", 21, self.B, page=7)]
+        self.assertEqual(detect_edited_paragraph_resegmentation(far, self.NONE), [])
+
+    def test_existing_pair_is_extended_by_adjacent_verbatim_parts(self):
+        pair = {"candidate_id": "m1", "old": _element("OLD", 10, f"{self.A} {self.B} {self.EXTRA}"),
+                "new": _element("NEW", 21, "Die Ergebnisse sind jährlich zu berichten.")}
+        before, after = self._lone("a1", "new", 20, self.A), self._lone("a2", "new", 22, self.EXTRA)
+        group, = detect_edited_paragraph_resegmentation([before, after], self.NONE, paired_candidates=[pair])
+        self.assertEqual(group["extends_pair_candidate_id"], "m1")
+        self.assertEqual([e["element_id"] for e in group["new_elements"]], ["NEW-20", "NEW-21", "NEW-22"])
+        self.assertEqual(group["source_candidate_ids"], ["a1", "a2", "m1"])
+
+    def test_one_part_claimed_by_two_wholes_forms_no_group(self):
+        parts = [self._lone("a1", "new", 20, self.A), self._lone("a2", "new", 21, self.B)]
+        wholes = [self._lone("d1", "old", 10, f"{self.A} {self.B}"), self._lone("d2", "old", 40, f"{self.A} {self.B} x y z")]
+        self.assertEqual(detect_edited_paragraph_resegmentation(parts + wholes, self.NONE), [])
+
+    def test_contained_paragraph_is_paired_as_reviewed_modification(self):
+        candidates = [self._lone("d1", "old", 10, self.A), self._lone("a1", "new", 20, f"{self.A} {self.EXTRA}")]
+        pair, = detect_contained_paragraph_pairs(candidates, self.NONE)
+        self.assertEqual(pair["candidate_type"], "MODIFIED_REVIEW")
+        self.assertEqual((pair["old"]["element_id"], pair["new"]["element_id"]), ("OLD-10", "NEW-20"))
+        self.assertTrue(pair["needs_review"])
+        self.assertEqual(pair["review_reasons"], ["paragraph_extended_old_text_retained"])
+        self.assertEqual(pair["source_candidate_ids"], ["a1", "d1"])
+        shortened = [self._lone("d1", "old", 10, f"{self.A} {self.EXTRA}"), self._lone("a1", "new", 20, self.A)]
+        self.assertEqual(detect_contained_paragraph_pairs(shortened, self.NONE)[0]["review_reasons"],
+                         ["paragraph_shortened_new_text_retained"])
+
+    def test_contained_pairing_requires_uniqueness_and_length(self):
+        two_hosts = [self._lone("d1", "old", 10, self.A),
+                     self._lone("a1", "new", 20, f"{self.A} {self.EXTRA}"),
+                     self._lone("a2", "new", 40, f"{self.EXTRA} {self.A}")]
+        self.assertEqual(detect_contained_paragraph_pairs(two_hosts, self.NONE), [])
+        two_guests = [self._lone("d1", "old", 10, self.A), self._lone("d2", "old", 11, self.B),
+                      self._lone("a1", "new", 20, f"{self.A} {self.EXTRA} {self.B}")]
+        self.assertEqual(detect_contained_paragraph_pairs(two_guests, self.NONE), [])
+        short = [self._lone("d1", "old", 10, "Kurzer Satz bleibt."), self._lone("a1", "new", 20, f"Kurzer Satz bleibt. {self.EXTRA}")]
+        self.assertEqual(detect_contained_paragraph_pairs(short, self.NONE), [])
 
 
 class StructureChangesEndToEndTest(unittest.TestCase):

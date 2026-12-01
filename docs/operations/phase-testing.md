@@ -218,6 +218,25 @@ the failure mechanism, **not** acceptance on that pair. Record the actual comman
 workspace, stage outcome and human inspection when running it in the company
 environment. Never send `.env`, private PDFs, raw DI or result text outside it.
 
+## 6a. Re-run a saved job offline and audit it
+
+A saved job (with `cache/di_chunks/` or `output/*_di_raw.json`) can be compared
+again with the current code without a new DI call. Work on a copy:
+
+```bash
+cp -r "workspace/jobs/<job id>" "workspace/rerun-<job id>"
+CRR_RUN_LLM=mock LLM_PROVIDER=mock python -m document_compare run --root "workspace/rerun-<job id>" --from-stage 02 --to-stage 15
+python tools/audit_comparison.py "workspace/rerun-<job id>/output" --json audit.json
+```
+
+On Windows PowerShell set the variables with `$env:CRR_RUN_LLM="mock"` and
+`$env:LLM_PROVIDER="mock"` first. The audit prints numbers and record IDs only
+(no document text), so it can be shared. Compare it with the audit of the original
+output folder. Expected after the 2026-12-01 fixes: `recurring_lines.changes` and
+`blocks_crossing_headings.count` are 0, and `hidden_table_text` word shares stay in
+the low single digits for documents with two-column prose layouts. Change IDs
+are renumbered by a re-run; compare reviewer cases by page and text position.
+
 ## 7. Offline check of the browser UI (Phase 2)
 
 Seed a synthetic job: the offline demo artifacts plus two generated PDFs whose

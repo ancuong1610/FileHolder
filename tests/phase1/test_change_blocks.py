@@ -43,9 +43,66 @@ def _compare(deleted=(), added=(), unchanged=(), *, tables=None, structure_dir=N
 
 
 class ChangeBlockTests(unittest.TestCase):
+    def test_member_heading_starts_a_new_block(self):
+        # Review finding (real pair, one block): a deleted paragraph of the previous section, then a
+        # deleted chapter heading, a sub-heading and its paragraphs formed one block that took the
+        # previous section's heading as its label and was shown in the previous section.
+        kinds = ["paragraph", "paragraph", "paragraph", "heading", "heading", "paragraph", "paragraph"]
+        deleted = [_candidate("D", "old", order, kind) for order, kind in enumerate(kinds, start=2)]
+        deleted[3]["old"]["text"] = "Kapitel 4 Grundsätze"
+        deleted[4]["old"]["text"] = "Kapitel 4.1 Planung"
+        surviving = {"old": _body("old", 1, "heading"), "new": _body("new", 1, "heading")}
+        surviving["old"]["text"] = "Vorabschnitt"
+        result = _compare(deleted, unchanged=[surviving])
+        self.assertEqual(len(result["changes"]), 7)
+        by_order = {c["old"]["element_id"]: c["change_id"] for c in result["changes"]}
+        # [3 paragraphs] stays in the previous section; [AT 4] alone is a single change (< 3);
+        # [AT 4.1 + 2 paragraphs] is a section block named by its own heading.
+        first, second = result["change_blocks"]
+        self.assertEqual((first["anchor"], first["element_count"], first["contains_heading"]),
+                         ("Vorabschnitt", 3, False))
+        self.assertEqual(first["change_ids"], [by_order[f"old-{order}"] for order in (2, 3, 4)])
+        self.assertEqual((second["anchor"], second["element_count"], second["contains_heading"]),
+                         ("Kapitel 4.1 Planung", 3, True))
+        self.assertEqual(second["change_ids"], [by_order[f"old-{order}"] for order in (6, 7, 8)])
+        lone = next(c for c in result["changes"] if c["old"]["element_id"] == "old-5")
+        self.assertNotIn("block_id", lone)
+
+    def test_subsection_stays_in_block_but_sibling_section_starts_new_one(self):
+        # With the Stage 05 section tree, a deleted chapter keeps its subsections in one block;
+        # a following sibling chapter starts its own block.
+        kinds = ["heading", "heading", "paragraph", "paragraph", "heading", "paragraph", "paragraph"]
+        deleted = [_candidate("D", "old", order, kind) for order, kind in enumerate(kinds, start=2)]
+        for candidate, text in zip(deleted, ["AT 4", "AT 4.1", None, None, "AT 5", None, None]):
+            if text:
+                candidate["old"]["text"] = text
+        ids = [c["old"]["element_id"] for c in deleted]
+        section = {ids[0]: "S4", ids[1]: "S41", ids[2]: "S41", ids[3]: "S41", ids[4]: "S5", ids[5]: "S5", ids[6]: "S5"}
+        document = {
+            "elements": [c["old"] for c in deleted],
+            "structure_evidence": {
+                "membership": {"by_element": {eid: {"category": "section", "section_id": sid}
+                                              for eid, sid in section.items()}},
+                "sections": [
+                    {"section_id": "S4", "parent_known": False},
+                    {"section_id": "S41", "parent_section_id": "S4", "parent_known": True},
+                    {"section_id": "S5", "parent_known": False},
+                ],
+            },
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            (out / "old_document_structured.json").write_text(json.dumps({"document": document}), encoding="utf-8")
+            result = _compare(deleted, structure_dir=out)
+        by_element = {c["old"]["element_id"]: c["change_id"] for c in result["changes"]}
+        chapter, sibling = result["change_blocks"]
+        self.assertEqual((chapter["anchor"], chapter["change_ids"]), ("AT 4", [by_element[e] for e in ids[:4]]))
+        self.assertEqual((sibling["anchor"], sibling["change_ids"]), ("AT 5", [by_element[e] for e in ids[4:]]))
+
     def test_deleted_section_keeps_all_members_and_queues_one_case(self):
         deleted = [_candidate("D", "old", i, "heading" if i == 2 else "paragraph")
                    for i in range(2, 8)]
+        deleted[0]["old"]["text"] = "Aufbewahrungsfristen"
         surviving = {"old": _body("old", 1, "heading"), "new": _body("new", 1, "heading")}
         surviving["old"]["text"] = "Geltungsbereich"
         result = _compare(deleted[::-1], unchanged=[surviving])
@@ -54,7 +111,7 @@ class ChangeBlockTests(unittest.TestCase):
         block, = result["change_blocks"]
         self.assertEqual(block["block_id"], "BLOCK-000001")
         self.assertEqual(block["side"], "old")
-        self.assertEqual(block["anchor"], "Geltungsbereich")
+        self.assertEqual(block["anchor"], "Aufbewahrungsfristen")  # a block opened by a heading names it
         self.assertEqual(block["pages"], [1, 2])
         self.assertEqual(block["element_count"], 6)
         self.assertTrue(block["contains_heading"])

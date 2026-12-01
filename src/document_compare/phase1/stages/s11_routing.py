@@ -842,6 +842,9 @@ def _build_generic_routing(
             and all(key == old_keys[0] for key in old_keys + new_keys)
         ):
             reasons.append("paragraph_resegmentation_heading_context_unverified")
+        if item["impact_level"] == "content":
+            # Split/merge whose wording also changed: grouped for display, never auto-accepted.
+            reasons.append("paragraph_resegmentation_with_content_change")
         non_table_routes.append({
             "route_id": f"NT-{len(non_table_routes)+1:06d}",
             "source_kind": "non_table",

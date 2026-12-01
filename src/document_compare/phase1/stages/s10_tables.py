@@ -1936,17 +1936,21 @@ def main() -> None:
                     f"Structured/Step-9 document mismatch for {side}.document_id."
                 )
 
+    # A prose layout table (Stage 03 ``table_layout.kind``) is compared through its
+    # paragraphs, so it is not compared a second time as a table.
     old_physical_tables = [
         element
         for element in old_meta.get("elements") or []
         if element.get("element_type") == "table"
         and isinstance(element.get("table"), dict)
+        and (element.get("table_layout") or {}).get("kind") != "prose_layout"
     ]
     new_physical_tables = [
         element
         for element in new_meta.get("elements") or []
         if element.get("element_type") == "table"
         and isinstance(element.get("table"), dict)
+        and (element.get("table_layout") or {}).get("kind") != "prose_layout"
     ]
 
     print(f"OLD physical tables: {len(old_physical_tables)}")

@@ -472,6 +472,23 @@ The paragraph remains in the model as evidence; it is not independently counted
 again by non-table matching. Headers/footers/page numbers are also marked as
 ineligible for comparison according to the neutral classification.
 
+#### Prose layout tables
+
+DI can read running text laid out in columns (for example requirement |
+explanation) as a table. Each table gets `table_layout` with `kind`, `words`,
+`prose_word_share` and `short_cell_share`. A table is `prose_layout` when it has
+at most **3** columns, at least **40** words, at least **60%** of its words in
+cells of **20** or more words, and at most **50%** of its non-empty cells under
+**5** words. Tables of contents and data tables (field names, codes, page
+numbers) have many short cells and stay `data`.
+
+A prose layout table is compared through its paragraphs: those paragraphs stay
+`comparison_eligible`, are not `inside_table`, have no `represented_by_table_id`
+and record `layout_table_id`. The table itself becomes ineligible with
+`exclusion_reasons: ["prose_layout_table_compared_as_paragraphs"]`, and Stage 10
+does not compare it as a table. Statistics report `prose_layout_tables` and
+`prose_layout_table_paragraphs`.
+
 #### Ordering and quality
 
 Reading order is primarily based on the first source span offset, with source
@@ -572,9 +589,15 @@ occurrences must have valid geometry in the same top or bottom **20%** edge
 band. Any DI `title` or `sectionHeading` role in the group vetoes this path.
 Only occurrences in the dominant band are classified.
 
+The `pervasive_edge` path covers lines that only one document repeats, such as
+a caption under a logo. It requires at most **12** words, once per page on at
+least **90%** of physical pages (and at least **5** pages), at least **90%** of
+occurrences in the same top or bottom edge band, and no heading role. It needs
+no confirmation by the other document and has no character limit.
+
 For recurrence-only evidence, Stage 5 confirms layout membership and matching
 exclusion only when the other document derives furniture with the same group
-key via either path. Unconfirmed text stays comparable, while the derived
+key via any path. Unconfirmed text stays comparable, while the derived
 furniture evidence still prevents its use as an anchor or TOC source. The
 classifier preserves source roles, types, text, spans and IDs.
 
@@ -905,6 +928,27 @@ existing pair at one end if it accounts for both elements. Ambiguous groups
 stay in the ordinary candidate flow. `paragraph_split` and `paragraph_merge`
 retain every source element and candidate ID. Glyph-equivalent groups are
 non-content and editorial differences stay visible as grouped modifications.
+
+A second pass groups splits and merges whose wording also changed
+(`contained_parts: true`). Only one-sided candidates and, to extend a pair,
+modified pairs take part. Every part (at least **5** tokens; a heading needs
+**2**) must occur verbatim by editorial tokens and in reading order inside the
+whole (at least **8** tokens). Parts follow each other under the same furniture
+rule, lie at most one page apart and include a body paragraph. One heading
+between two parts that the whole dropped is stepped over and stays its own
+change. A one-sided whole needs **2–4** parts covering at least **30%** of its
+tokens. A whole already paired with an adjacent body paragraph takes the
+verbatim parts touching that partner on either side (at most **4** parts in
+total, `extends_pair_candidate_id`). A part claimed twice, or a whole with two
+possible runs, forms no group. The group keeps its real impact level; a
+`content` group is always routed to review with
+`paragraph_resegmentation_with_content_change`.
+
+After that, a one-sided paragraph (at least **8** tokens) found verbatim inside
+exactly one longer one-sided paragraph on the other side, which contains no
+other such text, becomes a `CONTAINED-REVIEW-…` `MODIFIED_REVIEW` candidate with
+a token diff. Its review reason is `paragraph_extended_old_text_retained` or
+`paragraph_shortened_new_text_retained`.
 
 #### C. Contiguous structural block movement
 
@@ -1328,10 +1372,13 @@ matching confidence and review outcome.
 A `BLOCK-…` record groups at least **three consecutive** `DELETED` changes
 in OLD or `ADDED` changes in NEW. Skip layout and eligible furniture. Any
 other element outside the run, including a surviving heading or table, ends it.
-A changed heading can belong to the run. Each member keeps its `change_id` and
-gets `block_id`, normal priority and the `block_member` kind. The block
-records member IDs in reading order, physical pages, the preceding heading and
-`contains_heading`. It has normal content impact and the union of member
+A changed heading of a subsection of the run's own section (Stage 05 section
+tree) stays in the run; any other changed heading starts a new run, so a block
+never spans two sections. Without a section tree every changed heading starts a
+new run. Each member keeps its `change_id` and gets `block_id`, normal priority
+and the `block_member` kind. The block records member IDs in reading order,
+physical pages, its anchor heading (its own first member when that is a heading,
+otherwise the preceding heading) and `contains_heading`. It has normal content impact and the union of member
 signals, with kind `section_added`/`section_deleted` when it includes a
 heading and `block_added`/`block_deleted` otherwise.
 
