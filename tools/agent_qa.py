@@ -60,6 +60,14 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text.casefold()).strip()
 
 
+# PDF line-break hyphenation ("des- sen", "Risiko-\nberichte"); "Mittelzu- und -abflüsse" stays.
+_LINE_HYPHEN = re.compile(r"(\w)[-\u00ad]\s+(?!(?:und|oder|bzw|sowie|and|or)\b)(\w)", re.IGNORECASE)
+
+
+def dehyphenate(text: str) -> str:
+    return _LINE_HYPHEN.sub(r"\1\2", text.replace("\u00ad", ""))
+
+
 def load_corpus(workspace: Path) -> str:
     """All source text the reader can legitimately quote, normalized once."""
     strings: list[str] = []
@@ -79,7 +87,9 @@ def load_corpus(workspace: Path) -> str:
         path = workspace / "output" / name
         if path.is_file():
             walk(json.loads(path.read_text(encoding="utf-8")))
-    return _norm(" ".join(strings))
+    raw = " ".join(strings)
+    # Both the extracted form and its de-hyphenated reading count as the source.
+    return _norm(raw) + " \n " + _norm(dehyphenate(raw))
 
 
 def unverified_quotes(answer: str, corpus: str) -> list[str]:
@@ -88,7 +98,12 @@ def unverified_quotes(answer: str, corpus: str) -> list[str]:
     for quote in _QUOTE.findall(answer.replace("**", "")):
         for segment in _CUT.split(quote):
             segment = _norm(segment).strip(" .,;:")
-            if len(segment) >= 12 and segment not in corpus and segment not in _UI_LABELS:
+            if len(segment) < 12 or segment in _UI_LABELS:
+                continue
+            # Editorial brackets ("Mittelzuflüsse[n]") and line-break hyphens are not misquotes.
+            variants = {segment, re.sub(r"[\[\]]", "", segment), re.sub(r"\[[^\]]*\]", "", segment)}
+            variants |= {_norm(dehyphenate(v)) for v in variants}
+            if not any(v and v in corpus for v in variants):
                 bad.append(segment[:120])
     return bad
 
@@ -254,7 +269,7 @@ def _change_texts(gateway: SavedWorkspaceGateway, record_id: str) -> tuple[str, 
 
 def _changed_tokens(old: str, new: str) -> tuple[set[str], set[str]]:
     tokens = lambda s: {w for w in re.findall(r"\w+", s.casefold()) if len(w) >= 3 or w.isdigit()}
-    o, n = tokens(old), tokens(new)
+    o, n = tokens(dehyphenate(old)), tokens(dehyphenate(new))
     return o - n, n - o
 
 
@@ -315,15 +330,19 @@ def build_cases(gateway: SavedWorkspaceGateway, universe: dict[str, dict[str, An
                       lambda a, n=opened: n in _numbers(a), f"contains {opened}", f"{opened} Prüfpunkte sind offen."))
 
     changes = [i for i in universe.values() if i["kind"] == "change" and not i.get("_member")]
-    modified = [i for i in changes if i.get("change_type") == "MODIFIED"][:max_per_kind]
+    modified = [i for i in changes if i.get("change_type") == "MODIFIED"]
+    values_cases = 0
     for item in modified:
+        if values_cases >= max_per_kind:
+            break
         rid = item["record_id"]
         texts = _change_texts(gateway, rid)
         if texts is None:
             continue
         gone, added = _changed_tokens(*texts)
-        if not gone or not added:
+        if not gone or not added:  # e.g. only hyphenation or a list number changed
             continue
+        values_cases += 1
 
         def check(a: str, rid=rid, gone=gone, added=added) -> bool:
             words = set(re.findall(r"\w+", a.casefold()))
