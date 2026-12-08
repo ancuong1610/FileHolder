@@ -92,6 +92,72 @@ class AgentGraphTest(unittest.TestCase):
                 next(TiaComparisonAgent(RawPlanner(raw), SearchGateway()).stream("Was ist anders?", JOB))
             self.assertEqual(str(ctx.exception), expected)
 
+    def test_final_object_without_action_key_is_treated_as_final(self):
+        class RawPlanner:
+            def invoke(self, prompt, system_message):
+                return '{"answer":"Es gibt 2 Änderungen.","suggestions":["Welche?"]}'
+
+        final, = TiaComparisonAgent(RawPlanner(), SearchGateway()).stream("Wie viele?", JOB)
+        self.assertEqual(final["type"], "final")
+        self.assertEqual(final["answer"], "Es gibt 2 Änderungen.")
+
+    def test_first_json_object_is_the_decision_and_trailing_text_is_ignored(self):
+        class RawPlanner:
+            def __init__(self, raw):
+                self.raw = raw
+
+            def invoke(self, prompt, system_message):
+                return self.raw
+
+        for raw in (
+            '{"action":"final","answer":"Eins."}\n\n{"answer":""}',
+            '```json\n{"action":"final","answer":"Eins."}\n```',
+            'Hier die Entscheidung: {"action":"final","answer":"Eins."}',
+        ):
+            with self.subTest(raw=raw):
+                final, = TiaComparisonAgent(RawPlanner(raw), SearchGateway()).stream("Wie viele?", JOB)
+                self.assertEqual(final["answer"], "Eins.")
+
+    def test_prose_reply_is_retried_once_then_accepted_or_rejected(self):
+        class Flaky:
+            def __init__(self, replies):
+                self.replies, self.prompts = list(replies), []
+
+            def invoke(self, prompt, system_message):
+                self.prompts.append(prompt)
+                return self.replies.pop(0)
+
+        ok = Flaky(["Es gibt 2 Änderungen.", '{"action":"final","answer":"Es gibt 2."}'])
+        final, = TiaComparisonAgent(ok, SearchGateway()).stream("Wie viele?", JOB)
+        self.assertEqual(final["answer"], "Es gibt 2.")
+        self.assertEqual(len(ok.prompts), 2)
+        self.assertIn("not a JSON object", ok.prompts[1])
+
+        for prose in ('1) Zusammenfassung: zwei Änderungen.', '"CHANGE-000001" wurde geändert.'):
+            with self.subTest(prose=prose):
+                scalar = Flaky([prose, '{"action":"final","answer":"Es gibt 2."}'])
+                final, = TiaComparisonAgent(scalar, SearchGateway()).stream("Wie viele?", JOB)
+                self.assertEqual(final["answer"], "Es gibt 2.")
+                self.assertEqual(len(scalar.prompts), 2)
+
+        bad = Flaky(["Prosa eins", "Prosa zwei"])
+        with self.assertRaises(RuntimeError) as ctx:
+            next(TiaComparisonAgent(bad, SearchGateway()).stream("Wie viele?", JOB))
+        self.assertEqual(str(ctx.exception), "TIA planner returned non-JSON output: 'Prosa zwei'")
+        self.assertEqual(len(bad.prompts), 2)
+
+    def test_answer_without_action_still_fails_when_answer_is_blank_or_not_text(self):
+        class RawPlanner:
+            def __init__(self, raw):
+                self.raw = raw
+
+            def invoke(self, prompt, system_message):
+                return self.raw
+
+        for raw in ('{"answer":" "}', '{"answer":3}', '{"action":3,"answer":"x"}'):
+            with self.subTest(raw=raw), self.assertRaises(RuntimeError):
+                next(TiaComparisonAgent(RawPlanner(raw), SearchGateway()).stream("Wie viele?", JOB))
+
     def test_fallback_stops_at_first_hit_and_cites_within_same_planner_step(self):
         query = "Fristen geändert"
         gateway = SearchGateway(hits={"Frist"})

@@ -968,6 +968,8 @@ def search(
     warnings: list[str] = []
     if coverage and coverage.get("warning"):
         warnings.append(str(coverage["warning"]))
+    if resolved_change_type.upper().startswith("TABLE_") and resolved_kind not in ("table", "all"):
+        warnings.append("change_type_table_requires_kind_table_or_all")
     result = {
         "job_id": job_id,
         "snapshot": fingerprint,

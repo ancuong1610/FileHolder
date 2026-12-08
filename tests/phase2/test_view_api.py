@@ -461,6 +461,10 @@ class ChatApiTest(_Base):
         self.assertEqual(payload["unverified_ids"], ["CHANGE-999999"])
         self.assertIn("unverified_citation", payload["limitations"])
         self.assertNotIn("partial_answer", payload["limitations"])
+        card, = payload["evidence"]
+        self.assertEqual((card["record_id"], card["kind"]), ("CHANGE-000001", "change"))
+        self.assertIn("old_text", card)
+        self.assertIn("new_text", card)
 
     def test_chat_rejects_invalid_history_and_context(self):
         turn = {"role": "user", "content": "a"}

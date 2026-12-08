@@ -676,6 +676,7 @@ def _chat_payload(
     cited: list[dict[str, str]], unverified_ids: list[str], partial: bool, suggestions: list[str],
 ) -> dict:
     from document_compare.phase2.agent.controller import contains_tool_dump
+    from document_compare.phase2.agent.evidence import build_evidence
 
     if contains_tool_dump(answer):
         raise ValueError("The assistant did not produce a user-facing answer.")
@@ -687,6 +688,7 @@ def _chat_payload(
     return {
         "job_id": job_id, "answer": answer, "limitations": limitations,
         "cited": cited, "unverified_ids": unverified_ids, "suggestions": suggestions,
+        "evidence": build_evidence(gateway, job_id, cited),
     }
 
 

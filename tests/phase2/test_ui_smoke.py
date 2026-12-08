@@ -762,6 +762,35 @@ class ChatTests(unittest.TestCase):
         shown = texts(at.sidebar.caption) + texts(at.sidebar.markdown)
         self.assertNotIn("not legal or semantic ground truth", shown)
 
+    def test_chat_answer_shows_evidence_cards_with_verbatim_old_and_new_text(self):
+        card = {"record_id": "CHANGE-000001", "kind": "change", "change_type": "MODIFIED",
+                "pages": {"old": 1, "new": 2}, "needs_review": True, "impact": {"level": "content"},
+                "old_text": "Meldung erfolgt jährlich.", "new_text": "Meldung erfolgt monatlich.",
+                "edits": [{"old": "jährlich", "new": "monatlich"}]}
+        stub = StubClient(chat_value={
+            "answer": "Die Meldefrequenz wurde geändert.", "cited": [{"kind": "change", "record_id": "CHANGE-000001"},
+                                                                    {"kind": "table", "record_id": "TABLE-CHANGE-00001"}],
+            "evidence": [card, {"record_id": "TABLE-CHANGE-00001", "kind": "table"}],
+        })
+        at = self.ask(stub)
+        self.assertFalse(at.exception)
+        shown = texts(at.sidebar.markdown) + texts(at.sidebar.caption)
+        self.assertIn(ui_texts.CHAT_EVIDENCE, shown)
+        self.assertIn("> Meldung erfolgt jährlich\\.", shown)
+        self.assertIn("> Meldung erfolgt monatlich\\.", shown)
+        self.assertIn("„jährlich“ → „monatlich“", shown)
+        self.assertIn(ui_texts.CHAT_STATUS_REVIEW, shown)
+        self.assertIn("S. 1", shown)
+        self.assertTrue(at.sidebar.button(key="chat_cite::job1::1::CHANGE-000001"))
+        self.assertTrue(at.sidebar.button(key="chat_cite::job1::1::TABLE-CHANGE-00001"))
+
+    def test_chat_answer_without_evidence_keeps_plain_citation_buttons(self):
+        stub = StubClient(chat_value={"answer": "x", "cited": [{"kind": "change", "record_id": "CHANGE-000001"}]})
+        at = self.ask(stub)
+        self.assertFalse(at.exception)
+        self.assertEqual(at.sidebar.button(key="chat_cite::job1::1::CHANGE-000001").label, "CHANGE-000001")
+        self.assertNotIn(ui_texts.CHAT_EVIDENCE, texts(at.sidebar.caption))
+
     def test_chat_suggestion_button_reasks_with_history_and_selection(self):
         suggestion = "Welche Fristen sind noch offen?"
         stub = StubClient(chat_value={"answer": "Eine Frist wurde geändert.", "suggestions": [suggestion]})

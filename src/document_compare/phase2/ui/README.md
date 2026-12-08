@@ -45,8 +45,12 @@ preset, section title when available, and up to six previous messages to resolve
 follow-up questions. Comparison answers use reader results fetched for the
 current question. The assistant responds in the question's language, with
 German as the default. Assistant messages support short Markdown.
-Each verified finding ID has an „Im Viewer öffnen“ button, including when
-filters hide the finding. A grouped member opens its block. Captions flag
+Below each answer, every cited finding gets an evidence card ("Belege aus dem
+Vergleich"): ID, type and review badges, and the verbatim Alt and Neu source text
+with pages, stacked because the chat sits in the narrow sidebar. The card comes
+from the saved result via the API's `evidence` field, not from the model's text.
+Each card has an „Im Viewer öffnen“ button, including when
+filters hide the finding; without evidence the plain ID button remains. A grouped member opens its block. Captions flag
 partial answers and IDs that could not be verified. Chat history is scoped to
 the open job and stored in the Streamlit session. Status lines show search and
 reading progress. Follow-up question buttons below an answer send the question

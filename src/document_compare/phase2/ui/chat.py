@@ -105,6 +105,7 @@ def _ask(client, job_id: str, question: str, history: list[dict]) -> None:
         "role": "assistant", "content": str(reply.get("answer") or ""),
         "limitations": [str(x) for x in reply.get("limitations") or []],
         "cited": reply.get("cited") or [], "unverified_ids": reply.get("unverified_ids") or [],
+        "evidence": reply.get("evidence") or [],
         "suggestions": reply.get("suggestions") or [],
     })
 
@@ -113,12 +114,58 @@ def _queue_suggestion(job_id: str, question: str) -> None:
     st.session_state[_PENDING_SUGGESTION] = (job_id, question)
 
 
+def _side_block(label: str, page, text: str) -> None:
+    """One side of a card: label with page, then the verbatim source text as a quote."""
+    st.markdown(f"**{label}**" + (f" · {texts.PAGE_SHORT.format(page=page)}" if page else ""))
+    st.markdown("> " + review._plain(text))
+
+
+def _edit_line(edit: dict) -> str:
+    old, new = review._plain(edit.get("old") or ""), review._plain(edit.get("new") or "")
+    if old and new:
+        return texts.CHAT_EDIT.format(old=old, new=new)
+    return texts.CHAT_EDIT_ADDED.format(new=new) if new else texts.CHAT_EDIT_REMOVED.format(old=old)
+
+
+def _evidence_card(job_id: str, index: int, card: dict, citation: dict) -> None:
+    record_id = card["record_id"]
+    with st.container(border=True):
+        badges = []
+        if card.get("change_type"):
+            badges.append(f":blue-badge[{texts.TYPE_LABELS.get(card['change_type'], card['change_type'])}]")
+        if "needs_review" in card:
+            badges.append(f":violet-badge[{texts.CHAT_STATUS_REVIEW}]" if card["needs_review"]
+                          else f":green-badge[{texts.CHAT_STATUS_ACCEPTED}]")
+        st.markdown(f"**{review._plain(record_id)}** " + " ".join(badges))
+        if card.get("kind") == "change":
+            pages = card.get("pages") or {}
+            # Stacked, not side by side: the chat lives in a narrow sidebar. A side without text is omitted;
+            # the type badge already says "Hinzugefügt" or "Gelöscht".
+            for side in ("old", "new"):
+                if card.get(f"{side}_text"):
+                    _side_block(texts.SIDE_LABELS[side], pages.get(side), card[f"{side}_text"])
+            for edit in card.get("edits") or []:
+                st.markdown(_edit_line(edit))
+        st.button(texts.CHAT_OPEN_CITATION, key=f"chat_cite::{job_id}::{index}::{record_id}",
+                  on_click=review.select_citation, args=(job_id, citation))
+
+
+def _show_evidence(job_id: str, index: int, message: dict) -> None:
+    cited = {c["record_id"]: c for c in message.get("cited") or []}
+    cards = {c["record_id"]: c for c in message.get("evidence") or []}
+    if cards:
+        st.caption(texts.CHAT_EVIDENCE)
+    for record_id, citation in cited.items():
+        if record_id in cards:
+            _evidence_card(job_id, index, cards[record_id], citation)
+        else:  # no card (older server or unreadable record): keep the plain citation button
+            st.button(record_id, key=f"chat_cite::{job_id}::{index}::{record_id}", help=texts.CHAT_OPEN_CITATION,
+                      on_click=review.select_citation, args=(job_id, citation))
+
+
 def _show_answer(job_id: str, index: int, message: dict) -> None:
     st.markdown(sanitize_markdown(message["content"]))
-    for citation in message.get("cited") or []:
-        record_id = citation["record_id"]
-        st.button(record_id, key=f"chat_cite::{job_id}::{index}::{record_id}", help=texts.CHAT_OPEN_CITATION,
-                  on_click=review.select_citation, args=(job_id, citation))
+    _show_evidence(job_id, index, message)
     limitations = message.get("limitations") or []
     if "partial_answer" in limitations:
         st.caption(texts.CHAT_PARTIAL_ANSWER)

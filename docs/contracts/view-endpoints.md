@@ -210,6 +210,14 @@ nonempty. An answer from the last allowed planner call adds `partial_answer`.
 `suggestions` contains up to three plain-text follow-up questions, each at
 most 120 characters, and is empty when the planner supplies none.
 
+`evidence` holds up to six cards, one per cited record in `cited` order, built
+from the saved result and never from model text. A `change` card has
+`record_id`, `kind`, `change_type`, `pages` (`old`, `new`), `impact`,
+`needs_review`, `old_text` and `new_text` (verbatim, whitespace-collapsed, at
+most 600 characters then " …") and up to three `edits` (`old`, `new`). Other
+kinds carry only `record_id` and `kind`. A record the reader cannot read has no
+card. The field is additive; clients without it fall back to plain citations.
+
 - Uses the existing agent over `SavedWorkspaceGateway` for that job, so it can
   call only `summarize`, `search` and `details`. The tenth planner call is
   reserved for the answer. Failure to produce it returns `chat_failed`.
@@ -228,7 +236,7 @@ HTTP response has media type `application/x-ndjson` and one JSON event per line.
 | --- | --- | --- |
 | `step` | `step` (one-based planner step, or `0` for selected-finding prefetch), `action` (`search`, `details`, `summarize`), `query`, `record_id` | Before the announced tool runs. Prefetch uses no planner step. Query text is limited to 120 characters. Unused fields are null. |
 | `fallback` | `query`, `variant` | A broader query returned hits after a no-hit literal search. Retries preserve the search filters and use the same planner step. |
-| `final` | `job_id`, `answer`, `limitations`, `cited`, `unverified_ids`, `suggestions` | Last event on success. These fields match the `/chat` payload. |
+| `final` | `job_id`, `answer`, `limitations`, `cited`, `unverified_ids`, `suggestions`, `evidence` | Last event on success. These fields match the `/chat` payload. |
 | `error` | `code` | Last event on failure after the stream starts. The code is `chat_failed` or a reader error code. |
 
 ## Job status file names

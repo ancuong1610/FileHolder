@@ -205,29 +205,58 @@ class TiaComparisonAgent:
             "observed_ids": ids,
         }
 
-    def _plan(self, values: dict[str, Any]) -> dict[str, Any]:
-        raw = self.tia.invoke(
-            planner_prompt(
-                values["question"],
-                values["job_id"],
-                values["observations"],
-                history=values.get("history"),
-                ui_context=values.get("ui_context"),
-                final_step=values.get("final_step", False),
-                tool_schemas={
-                    name: tool.args_schema.model_json_schema()
-                    for name, tool in self.tools.items()
-                },
-            ),
-            PLANNER_SYSTEM,
-        )
+    @staticmethod
+    def _first_json_object(raw: str) -> Any:
+        # The first JSON object is the decision. Models occasionally append a
+        # stray second object or wrap the first in a code fence; nothing after
+        # the first object is ever executed.
+        body = raw.strip()
+        if body.startswith("```"):
+            body = body.split("\n", 1)[-1] if "\n" in body else ""
+        start = body.find("{")
+        if start < 0:
+            raise json.JSONDecodeError("no JSON object", body, 0)
+        value = json.JSONDecoder().raw_decode(body[start:])[0]
+        if not isinstance(value, dict):
+            raise json.JSONDecodeError("not a JSON object", body, start)
+        return value
 
+    def _plan(self, values: dict[str, Any]) -> dict[str, Any]:
+        prompt = planner_prompt(
+            values["question"],
+            values["job_id"],
+            values["observations"],
+            history=values.get("history"),
+            ui_context=values.get("ui_context"),
+            final_step=values.get("final_step", False),
+            tool_schemas={
+                name: tool.args_schema.model_json_schema()
+                for name, tool in self.tools.items()
+            },
+        )
+        raw = self.tia.invoke(prompt, PLANNER_SYSTEM)
         try:
-            decision = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(
-                f"TIA planner returned non-JSON output: {raw[:1000]!r}"
-            ) from exc
+            decision = self._first_json_object(raw)
+        except json.JSONDecodeError:
+            # Plain prose instead of JSON: one retry with an explicit reminder.
+            # A second failure keeps the original error; the prose is never used.
+            raw = self.tia.invoke(
+                prompt + "\n\nYour previous reply was not a JSON object. Reply with exactly one "
+                "strict JSON object (an action, or action=final with the answer) and nothing else.",
+                PLANNER_SYSTEM,
+            )
+            try:
+                decision = self._first_json_object(raw)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(
+                    f"TIA planner returned non-JSON output: {raw[:1000]!r}"
+                ) from exc
+
+        # Models sometimes return the final object without the "action" key
+        # ({"answer": ..., "suggestions": [...]}); the intent is unambiguous.
+        # Later checks (citations, tool dumps, empty answer) still apply.
+        if isinstance(decision, dict) and "action" not in decision and isinstance(decision.get("answer"), str):
+            decision = {**decision, "action": "final"}
 
         if not isinstance(decision, dict) or not isinstance(
             decision.get("action"), str

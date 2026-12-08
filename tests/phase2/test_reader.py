@@ -232,6 +232,14 @@ class SearchTest(unittest.TestCase):
         kinds = {item["kind"] for item in out["returned"]}
         self.assertEqual(kinds, {"change", "table", "review"})
 
+    def test_table_change_type_with_wrong_kind_warns_instead_of_looking_absent(self):
+        warned = rr.search(JOB, sample_canonical(), kind="change", change_type="TABLE_MODIFIED")
+        self.assertEqual(warned["total_matches"], 0)
+        self.assertIn("change_type_table_requires_kind_table_or_all", warned["warnings"])
+        for kind in ("table", "all"):
+            out = rr.search(JOB, sample_canonical(), kind=kind, change_type="TABLE_MODIFIED")
+            self.assertNotIn("change_type_table_requires_kind_table_or_all", out["warnings"])
+
     def test_empty_result_is_success(self):
         out = rr.search(JOB, sample_canonical(), query="zzz-none")
         self.assertEqual(out["total_matches"], 0)
