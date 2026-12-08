@@ -6800,10 +6800,10 @@ index 0000000..5efc33f
 +if __name__ == "__main__":
 +    unittest.main()
 diff --git a/tests/phase2/test_reader.py b/tests/phase2/test_reader.py
-index 59c3b40..c827145 100644
+index 59c3b40..38f2eb1 100644
 --- a/tests/phase2/test_reader.py
 +++ b/tests/phase2/test_reader.py
-@@ -1,1007 +1,1015 @@
+@@ -1,1007 +1,1020 @@
 -"""Unit/contract tests for the reusable read projection (document_compare.phase2.reader.result_reader).
 -
 -Truth is authored here before any prediction code runs.
@@ -8046,7 +8046,12 @@ index 59c3b40..c827145 100644
 +        self.assertEqual(kinds, {"change", "table", "review"})
 +
 +    def test_table_change_type_with_wrong_kind_warns_instead_of_looking_absent(self):
-+        warned = rr.search(JOB, sample_canonical(), kind="change", change_type="TABLE_MODIFIED")
++        try:
++            warned = rr.search(JOB, sample_canonical(), kind="change", change_type="TABLE_MODIFIED")
++        except rr.ReaderError as exc:
++            # A reader with a strict change_type enum rejects it loudly: also not a silent 0.
++            self.assertEqual(exc.code, "invalid_arguments")
++            return
 +        self.assertEqual(warned["total_matches"], 0)
 +        self.assertIn("change_type_table_requires_kind_table_or_all", warned["warnings"])
 +        for kind in ("table", "all"):

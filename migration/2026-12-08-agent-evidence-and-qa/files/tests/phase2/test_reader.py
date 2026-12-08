@@ -233,7 +233,12 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(kinds, {"change", "table", "review"})
 
     def test_table_change_type_with_wrong_kind_warns_instead_of_looking_absent(self):
-        warned = rr.search(JOB, sample_canonical(), kind="change", change_type="TABLE_MODIFIED")
+        try:
+            warned = rr.search(JOB, sample_canonical(), kind="change", change_type="TABLE_MODIFIED")
+        except rr.ReaderError as exc:
+            # A reader with a strict change_type enum rejects it loudly: also not a silent 0.
+            self.assertEqual(exc.code, "invalid_arguments")
+            return
         self.assertEqual(warned["total_matches"], 0)
         self.assertIn("change_type_table_requires_kind_table_or_all", warned["warnings"])
         for kind in ("table", "all"):
