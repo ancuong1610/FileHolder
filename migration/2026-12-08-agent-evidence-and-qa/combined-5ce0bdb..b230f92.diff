@@ -6573,10 +6573,10 @@ index 2cbd16a..8432d4f 100644
          gateway = SearchGateway(hits={"Frist"})
 diff --git a/tests/phase2/test_agent_qa.py b/tests/phase2/test_agent_qa.py
 new file mode 100644
-index 0000000..61e27cf
+index 0000000..5301dac
 --- /dev/null
 +++ b/tests/phase2/test_agent_qa.py
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,166 @@
 +"""Agent QA harness: offline, no provider calls."""
 +import importlib.util
 +import json
@@ -6730,6 +6730,15 @@ index 0000000..61e27cf
 +
 +    def test_values_check_matches_whole_words_only(self):
 +        self.assertEqual(qa._changed_tokens("im Jahr 2024", "am Jahr 2025"), ({"2024"}, {"2025"}))
++
++    def test_pdf_hyphenation_and_editorial_brackets_are_not_misquotes(self):
++        corpus = qa._norm("beinhaltet deshalb auch des- sen angemessene Einbindung") + " \n " + \
++            qa._norm(qa.dehyphenate("beinhaltet deshalb auch des- sen angemessene Einbindung Mittelzuflüssen"))
++        self.assertEqual(qa.unverified_quotes("„auch dessen angemessene Einbindung“", corpus), [])
++        self.assertEqual(qa.unverified_quotes("„Mittelzuflüsse[n]“", corpus), [])
++        self.assertTrue(qa.unverified_quotes("„auch dessen unangemessene Einbindung“", corpus))
++        self.assertEqual(qa.dehyphenate("Mittelzu- und -abflüssen"), "Mittelzu- und -abflüssen")
++        self.assertEqual(qa._changed_tokens("des- sen an- gemessene", "dessen angemessene"), (set(), set()))
 +
 +
 +if __name__ == "__main__":
@@ -8941,10 +8950,10 @@ index eff79c4..0186bb4 100644
 +changes product data.
 diff --git a/tools/agent_qa.py b/tools/agent_qa.py
 new file mode 100644
-index 0000000..75b0352
+index 0000000..558a9d6
 --- /dev/null
 +++ b/tools/agent_qa.py
-@@ -0,0 +1,529 @@
+@@ -0,0 +1,548 @@
 +"""QA scorecard: does the Phase 2 agent beat the same model without tools?
 +
 +Questions and expected facts are derived by code from a saved workspace (no
@@ -9007,6 +9016,14 @@ index 0000000..75b0352
 +    return re.sub(r"\s+", " ", text.casefold()).strip()
 +
 +
++# PDF line-break hyphenation ("des- sen", "Risiko-\nberichte"); "Mittelzu- und -abflüsse" stays.
++_LINE_HYPHEN = re.compile(r"(\w)[-\u00ad]\s+(?!(?:und|oder|bzw|sowie|and|or)\b)(\w)", re.IGNORECASE)
++
++
++def dehyphenate(text: str) -> str:
++    return _LINE_HYPHEN.sub(r"\1\2", text.replace("\u00ad", ""))
++
++
 +def load_corpus(workspace: Path) -> str:
 +    """All source text the reader can legitimately quote, normalized once."""
 +    strings: list[str] = []
@@ -9026,7 +9043,9 @@ index 0000000..75b0352
 +        path = workspace / "output" / name
 +        if path.is_file():
 +            walk(json.loads(path.read_text(encoding="utf-8")))
-+    return _norm(" ".join(strings))
++    raw = " ".join(strings)
++    # Both the extracted form and its de-hyphenated reading count as the source.
++    return _norm(raw) + " \n " + _norm(dehyphenate(raw))
 +
 +
 +def unverified_quotes(answer: str, corpus: str) -> list[str]:
@@ -9035,7 +9054,12 @@ index 0000000..75b0352
 +    for quote in _QUOTE.findall(answer.replace("**", "")):
 +        for segment in _CUT.split(quote):
 +            segment = _norm(segment).strip(" .,;:")
-+            if len(segment) >= 12 and segment not in corpus and segment not in _UI_LABELS:
++            if len(segment) < 12 or segment in _UI_LABELS:
++                continue
++            # Editorial brackets ("Mittelzuflüsse[n]") and line-break hyphens are not misquotes.
++            variants = {segment, re.sub(r"[\[\]]", "", segment), re.sub(r"\[[^\]]*\]", "", segment)}
++            variants |= {_norm(dehyphenate(v)) for v in variants}
++            if not any(v and v in corpus for v in variants):
 +                bad.append(segment[:120])
 +    return bad
 +
@@ -9201,7 +9225,7 @@ index 0000000..75b0352
 +
 +def _changed_tokens(old: str, new: str) -> tuple[set[str], set[str]]:
 +    tokens = lambda s: {w for w in re.findall(r"\w+", s.casefold()) if len(w) >= 3 or w.isdigit()}
-+    o, n = tokens(old), tokens(new)
++    o, n = tokens(dehyphenate(old)), tokens(dehyphenate(new))
 +    return o - n, n - o
 +
 +
@@ -9262,15 +9286,19 @@ index 0000000..75b0352
 +                      lambda a, n=opened: n in _numbers(a), f"contains {opened}", f"{opened} Prüfpunkte sind offen."))
 +
 +    changes = [i for i in universe.values() if i["kind"] == "change" and not i.get("_member")]
-+    modified = [i for i in changes if i.get("change_type") == "MODIFIED"][:max_per_kind]
++    modified = [i for i in changes if i.get("change_type") == "MODIFIED"]
++    values_cases = 0
 +    for item in modified:
++        if values_cases >= max_per_kind:
++            break
 +        rid = item["record_id"]
 +        texts = _change_texts(gateway, rid)
 +        if texts is None:
 +            continue
 +        gone, added = _changed_tokens(*texts)
-+        if not gone or not added:
++        if not gone or not added:  # e.g. only hyphenation or a list number changed
 +            continue
++        values_cases += 1
 +
 +        def check(a: str, rid=rid, gone=gone, added=added) -> bool:
 +            words = set(re.findall(r"\w+", a.casefold()))

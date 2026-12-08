@@ -152,6 +152,15 @@ class AgentQaTest(unittest.TestCase):
     def test_values_check_matches_whole_words_only(self):
         self.assertEqual(qa._changed_tokens("im Jahr 2024", "am Jahr 2025"), ({"2024"}, {"2025"}))
 
+    def test_pdf_hyphenation_and_editorial_brackets_are_not_misquotes(self):
+        corpus = qa._norm("beinhaltet deshalb auch des- sen angemessene Einbindung") + " \n " + \
+            qa._norm(qa.dehyphenate("beinhaltet deshalb auch des- sen angemessene Einbindung Mittelzuflüssen"))
+        self.assertEqual(qa.unverified_quotes("„auch dessen angemessene Einbindung“", corpus), [])
+        self.assertEqual(qa.unverified_quotes("„Mittelzuflüsse[n]“", corpus), [])
+        self.assertTrue(qa.unverified_quotes("„auch dessen unangemessene Einbindung“", corpus))
+        self.assertEqual(qa.dehyphenate("Mittelzu- und -abflüssen"), "Mittelzu- und -abflüssen")
+        self.assertEqual(qa._changed_tokens("des- sen an- gemessene", "dessen angemessene"), (set(), set()))
+
 
 if __name__ == "__main__":
     unittest.main()
