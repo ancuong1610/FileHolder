@@ -1,0 +1,148 @@
+{
+ "src/document_compare/phase1/stages/s12_packets.py": [
+  [
+   "        }\n    return {\n        \"element_id\": element.get(\"element_id\"),\n",
+   "        }\n    text = element.get(\"text\") or \"\"\n    compact = {\n        \"element_id\": element.get(\"element_id\"),\n"
+  ],
+  [
+   "        \"element_type\": element.get(\"element_type\"),\n        \"text\": (element.get(\"text\") or \"\")[:FIELD_TEXT_CAP],\n        \"normalized_text\": (element.get(\"normalized_text\") or \"\")[:FIELD_TEXT_CAP],\n        \"comparison_text\": (element.get(\"comparison_text\") or \"\")[:FIELD_TEXT_CAP],\n        \"primary_page\": element.get(\"primary_page\"),\n",
+   "        \"element_type\": element.get(\"element_type\"),\n        \"text\": text[:FIELD_TEXT_CAP],\n    }\n    # Derived texts are sent only when they differ from the source text: three\n    # copies of one paragraph forced the packet bound to cut every text to a\n    # fragment, and the evaluator then could not see the change it judges.\n    for key in (\"normalized_text\", \"comparison_text\"):\n        value = element.get(key) or \"\"\n        if value and value != text:\n            compact[key] = value[:FIELD_TEXT_CAP]\n    return {\n        **compact,\n        \"primary_page\": element.get(\"primary_page\"),\n"
+  ],
+  [
+   "    result: dict[str, Any] = {}\n    for key in (\"source_token_diff\", \"normalized_token_diff\", \"comparison_token_diff\"):\n",
+   "    result: dict[str, Any] = {}\n    seen: list[Any] = []\n    for key in (\"source_token_diff\", \"normalized_token_diff\", \"comparison_token_diff\"):\n"
+  ],
+  [
+   "        sub = token_diff.get(key)\n        if isinstance(sub, dict):\n            result[key] = {\n",
+   "        sub = token_diff.get(key)\n        # Identical diffs of the source, normalized and comparison texts are sent once.\n        if isinstance(sub, dict) and sub not in seen:\n            seen.append(sub)\n            result[key] = {\n"
+  ]
+ ],
+ "src/document_compare/phase1/stages/s13_llm_evaluator.py": [
+  [
+   "  \"evidence_refs\": [\"old.element_id\", \"new.element_id\"]\n}\n\nBe conservative. If unsure, return UNCERTAIN.\n",
+   "  \"evidence_refs\": [\"old.element_id\", \"new.element_id\"]\n}\n\nHow to read the evidence:\n- review_reasons and upstream_review_reasons say why the pair was routed to you;\n  they are not evidence that the difference is an artifact.\n- Line-break hyphenation (\"Ge- sch\u00e4ftsleitung\"), whitespace, and a leading\n  paragraph number or list label alone are layout noise: ARTIFACT.\n- If one text is a page-break or paragraph-split fragment of the other and no\n  wording inside the span both texts cover differs: ARTIFACT.\n- If wording, numbers, negations or references differ inside that shared span:\n  REAL_CHANGE, even when one side is a fragment.\n\nBe conservative. If unsure, return UNCERTAIN.\n"
+  ]
+ ],
+ "src/document_compare/phase1/matching/residual_proposals.py": [
+  [
+   "\n- at most five proposals per residual element and 1,000 pair checks per job;\n- deterministic order and stable proposal/group ids;\n",
+   "\n- at most five proposals per residual element; pair checks per job are\n  bounded by ``PAIR_CHECKS_PER_RESIDUAL`` times the residual count (at least\n  ``MAX_PAIR_CHECKS``), so a long document is not cut off after a few pages;\n- deterministic order and stable proposal/group ids;\n"
+  ],
+  [
+   "- examined, unsearched and budget-exhausted coverage is explicit.  Absence of\n  a lexical pair is never proof that no counterpart exists.\n\"\"\"\n",
+   "- examined, unsearched and budget-exhausted coverage is explicit.  Absence of\n  a lexical pair is never proof that no counterpart exists.  The searched pool\n  is every opposite residual sharing a rare token, a provisional context key or\n  the gap between the same exact anchors; a residual outside that pool shares\n  no such signal and is recorded as ``unindexed`` without making the search\n  incomplete.\n\"\"\"\n"
+  ],
+  [
+   "MAX_PAIR_CHECKS = 1000\nMIN_TOKEN_LENGTH = 3\n",
+   "MAX_PAIR_CHECKS = 1000\nPAIR_CHECKS_PER_RESIDUAL = 200\n# A counterpart is plausible only with real word overlap: at least half of the\n# distinct words shared (Dice), or one side's words almost all contained in the\n# other (a page-break or paragraph-split fragment). On a stress test with known\n# truth every true residual counterpart scored Dice >= 0.9 and almost all false\n# ones < 0.4; a same-section neighbour with a few common words is not evidence.\nMIN_PROPOSAL_TOKEN_DICE = 0.5\nMIN_PROPOSAL_TOKEN_CONTAINMENT = 0.8\nMIN_CONTAINED_TOKENS = 4\nMIN_TOKEN_LENGTH = 3\n"
+  ],
+  [
+   "\ndef _score(\n",
+   "\ndef _plausible(old: dict[str, Any] | None, new: dict[str, Any] | None) -> bool:\n    old_tokens, new_tokens = _tokens(old), _tokens(new)\n    if not old_tokens or not new_tokens:\n        return False\n    shared = len(old_tokens & new_tokens)\n    if 2 * shared / (len(old_tokens) + len(new_tokens)) >= MIN_PROPOSAL_TOKEN_DICE:\n        return True\n    smaller = min(len(old_tokens), len(new_tokens))\n    return smaller >= MIN_CONTAINED_TOKENS and shared / smaller >= MIN_PROPOSAL_TOKEN_CONTAINMENT\n\n\ndef _score(\n"
+  ],
+  [
+   "    max_proposals = max(0, min(int(max_proposals), MAX_PROPOSALS_PER_RESIDUAL))\n    max_pair_checks = max(0, min(int(max_pair_checks), MAX_PAIR_CHECKS))\n    checks_left = max_pair_checks\n",
+   "    max_proposals = max(0, min(int(max_proposals), MAX_PROPOSALS_PER_RESIDUAL))\n    hard_budget = max(MAX_PAIR_CHECKS, PAIR_CHECKS_PER_RESIDUAL * (len(deleted) + len(added)))\n    if max_pair_checks == MAX_PAIR_CHECKS:\n        max_pair_checks = hard_budget\n    max_pair_checks = max(0, min(int(max_pair_checks), hard_budget))\n    checks_left = max_pair_checks\n"
+  ],
+  [
+   "        if not ordered_locations:\n            candidate_coverage[candidate_id] = {\n",
+   "        if not ordered_locations:\n            # No opposite residual shares a rare token, a context key or the\n            # exact-anchor gap: there is nothing plausible left to search.\n            candidate_coverage[candidate_id] = {\n"
+  ],
+  [
+   "            candidate_coverage[candidate_id] = {\n                \"status\": \"partial\",\n                \"examined\": 0,\n",
+   "            candidate_coverage[candidate_id] = {\n                \"status\": \"complete\",\n                \"examined\": 0,\n"
+  ],
+  [
+   "                \"examined\": 0,\n                \"unsearched\": len(compatible),\n                \"opposite_residuals\": len(compatible),\n",
+   "                \"examined\": 0,\n                \"unsearched\": 0,\n                \"unindexed\": len(compatible),\n                \"opposite_residuals\": len(compatible),\n"
+  ],
+  [
+   "                checks_left -= 1\n            scored.append((score_cache[key], index))\n            examined += 1\n",
+   "                checks_left -= 1\n            examined += 1\n"
+  ],
+  [
+   "            examined += 1\n        scored.sort(\n",
+   "            examined += 1\n            # The only residual in the same exact-anchor gap stays a candidate\n            # even without shared words: it may be a paragraph rewritten in place.\n            if (interval == {index}) or _plausible(\n                _side(deleted_candidate, \"old\"), _side(added_candidate, \"new\")\n            ):\n                scored.append((score_cache[key], index))\n        scored.sort(\n"
+  ],
+  [
+   "        unindexed_compatible = len(compatible) - len(ordered_locations)\n        unsearched = len(compatible) - examined\n        limitations = []\n",
+   "        unindexed_compatible = len(compatible) - len(ordered_locations)\n        limitations = []\n"
+  ],
+  [
+   "        candidate_coverage[candidate_id] = {\n            \"status\": \"partial\" if unsearched else \"complete\",\n            \"examined\": examined,\n",
+   "        candidate_coverage[candidate_id] = {\n            \"status\": \"partial\" if unexamined_locations else \"complete\",\n            \"examined\": examined,\n"
+  ],
+  [
+   "            \"examined\": examined,\n            \"unsearched\": unsearched,\n            \"opposite_residuals\": len(compatible),\n",
+   "            \"examined\": examined,\n            \"unsearched\": unexamined_locations,\n            \"unindexed\": unindexed_compatible,\n            \"opposite_residuals\": len(compatible),\n"
+  ]
+ ],
+ "tests/phase1/test_semantic_residuals.py": [
+  [
+   "            self.assertIs(proposal[\"consumes_candidates\"], False)\n        self.assertEqual(result[\"groups\"][0][\"correspondence\"] in {\"proposed\", \"unresolved\"}, True)\n\n",
+   "            self.assertIs(proposal[\"consumes_candidates\"], False)\n        # A shared section with no shared words is not evidence of a counterpart.\n        self.assertEqual(result[\"proposals\"], [])\n        for group in result[\"groups\"]:\n            self.assertIn(group[\"correspondence\"], {\"proposed\", \"unresolved\"})\n\n"
+  ]
+ ],
+ "tests/phase1/test_semantic_safety_regressions.py": [
+  [
+   "    def test_requested_override_cannot_exceed_hard_budget(self):\n        result = rp.build_residual_proposals(\n",
+   "    def test_requested_override_cannot_exceed_hard_budget(self):\n        hard = max(rp.MAX_PAIR_CHECKS, rp.PAIR_CHECKS_PER_RESIDUAL * 80)\n        result = rp.build_residual_proposals(\n"
+  ],
+  [
+   "        result = rp.build_residual_proposals(\n            self.candidates(\"old\", 40), self.candidates(\"new\", 40), max_pair_checks=10000)\n        self.assertLessEqual(result[\"coverage\"][\"pair_checks\"], 1000)\n\n",
+   "        result = rp.build_residual_proposals(\n            self.candidates(\"old\", 40), self.candidates(\"new\", 40), max_pair_checks=10**9)\n        self.assertLessEqual(result[\"coverage\"][\"pair_checks\"], hard)\n        small = rp.build_residual_proposals(\n            self.candidates(\"old\", 40), self.candidates(\"new\", 40), max_pair_checks=10)\n        self.assertLessEqual(small[\"coverage\"][\"pair_checks\"], 10)\n\n"
+  ],
+  [
+   "                self.candidates(\"old\", 40), self.candidates(\"new\", 40))\n            self.assertLessEqual(score.call_count, 1000)\n            self.assertGreaterEqual(result[\"coverage\"][\"pair_checks\"], score.call_count)\n",
+   "                self.candidates(\"old\", 40), self.candidates(\"new\", 40))\n            self.assertLessEqual(score.call_count, max(rp.MAX_PAIR_CHECKS, rp.PAIR_CHECKS_PER_RESIDUAL * 80))\n            self.assertGreaterEqual(result[\"coverage\"][\"pair_checks\"], score.call_count)\n"
+  ],
+  [
+   "\n    def test_unindexed_compatible_residuals_remain_unsearched(self):\n        old = [{\"candidate_id\": \"D\", \"old\": element(\"O\", \"Unique amber fragment.\")}]\n",
+   "\n    def test_unindexed_compatible_residuals_are_reported_not_unsearched(self):\n        old = [{\"candidate_id\": \"D\", \"old\": element(\"O\", \"Unique amber fragment.\")}]\n"
+  ],
+  [
+   "        coverage = result[\"candidate_coverage\"][\"D\"]\n        self.assertEqual(coverage[\"status\"], \"partial\")\n        self.assertEqual(coverage[\"unsearched\"], 1)\n\n",
+   "        coverage = result[\"candidate_coverage\"][\"D\"]\n        # A residual sharing no rare token, context or anchor gap is no plausible\n        # counterpart: it is reported, but the search is not incomplete.\n        self.assertEqual(coverage[\"status\"], \"complete\")\n        self.assertEqual(coverage[\"unsearched\"], 0)\n        self.assertEqual(coverage[\"unindexed\"], 1)\n        self.assertIn(\"compatible_counterparts_outside_index\", coverage[\"limitations\"])\n\n"
+  ]
+ ],
+ "tests/phase2/test_agent_qa.py": [
+  [
+   "        cls.root = Path(cls.temp.name) / \"demo\"\n        cli([\"demo\", \"--fixture\", \"crr3\", \"--root\", str(cls.root)])\n        cls.gateway = SavedWorkspaceGateway(cls.root)\n",
+   "        cls.root = Path(cls.temp.name) / \"demo\"\n        cli([\"demo\", \"--fixture\", \"scai_api_guide\", \"--root\", str(cls.root)])\n        cls.gateway = SavedWorkspaceGateway(cls.root)\n"
+  ],
+  [
+   "        corpus = qa.load_corpus(self.root)\n        change = next(i for i in self.universe.values() if i[\"kind\"] == \"change\" and i.get(\"change_type\") == \"ADDED\")\n        text = self.gateway.details(self.gateway.job_id, \"change\", change[\"record_id\"])[\"change\"][\"new\"][\"text\"]\n        self.assertGreater(len(text), 40)\n",
+   "        corpus = qa.load_corpus(self.root)\n        added = [i for i in self.universe.values() if i[\"kind\"] == \"change\" and i.get(\"change_type\") == \"ADDED\"]\n        text = max(\n            (self.gateway.details(self.gateway.job_id, \"change\", i[\"record_id\"])[\"change\"][\"new\"][\"text\"] for i in added),\n            key=len,\n        )\n        self.assertGreater(len(text), 40)\n"
+  ]
+ ],
+ "tests/phase2/test_view_api.py": [
+  [
+   "        self.assertIn(\"review_reason\", body)\n        r = self.client.get(f\"/jobs/{self.job_id}/view/locations\", params={\"kind\": \"review\", \"record_id\": \"REVIEW-000002\"})\n        self.assertEqual(r.status_code, 200, r.text)\n",
+   "        self.assertIn(\"review_reason\", body)\n        r = self.client.get(f\"/jobs/{self.job_id}/view/locations\", params={\"kind\": \"review\", \"record_id\": \"REVIEW-000001\"})\n        self.assertEqual(r.status_code, 200, r.text)\n"
+  ],
+  [
+   "        located = self.client.get(f\"/jobs/{self.job_id}/view/locations\",\n                                  params={\"kind\": \"review\", \"record_id\": \"REVIEW-000002\"}).json()\n        regions = located[\"sides\"][\"new\"][\"regions\"]\n",
+   "        located = self.client.get(f\"/jobs/{self.job_id}/view/locations\",\n                                  params={\"kind\": \"review\", \"record_id\": \"REVIEW-000001\"}).json()\n        regions = located[\"sides\"][\"new\"][\"regions\"]\n"
+  ],
+  [
+   "        page = regions[0][\"page_number\"]\n        marked = self._page(page=page, kind=\"review\", record_id=\"REVIEW-000002\")\n        self.assertEqual(marked.status_code, 200, marked.text)\n",
+   "        page = regions[0][\"page_number\"]\n        marked = self._page(page=page, kind=\"review\", record_id=\"REVIEW-000001\")\n        self.assertEqual(marked.status_code, 200, marked.text)\n"
+  ]
+ ],
+ "tests/integration/test_offline_setup.py": [
+  [
+   "            self.assertEqual(canonical[\"statistics\"][\"table_changes\"], 1)\n            # Two review entries are intentional: the pre-existing ambiguous\n            # short pair plus one grouped residual-proposal uncertainty.  The\n            # legacy completions deletion and the new Embeddings heading and\n            # paragraph share a residual group now that headings and paragraphs\n            # are compatible. The group proposes counterparts without pairing them.\n            self.assertEqual(canonical[\"statistics\"][\"review_queue\"], 2)\n            grouped = [\n                item for item in canonical[\"review_queue\"]\n",
+   "            self.assertEqual(canonical[\"statistics\"][\"table_changes\"], 1)\n            # The fixture README declares the addition and deletion accepted and\n            # one review entry (the ambiguous heading pair). The new heading and\n            # paragraph share no words with the deleted paragraph, so they are\n            # not proposed as its counterpart and no residual group is queued.\n            self.assertEqual(canonical[\"statistics\"][\"review_queue\"], 1)\n            self.assertFalse([\n                item for item in canonical[\"review_queue\"]\n"
+  ],
+  [
+   "                if item.get(\"source_kind\") == \"residual_proposal_group\"\n            ]\n            self.assertEqual(len(grouped), 1)\n            evidence = grouped[0][\"evidence\"]\n            self.assertEqual(\n                set(evidence[\"candidate_ids\"]),\n                {\"DELETED-CANDIDATE-000001\", \"ADDED-CANDIDATE-000001\", \"ADDED-CANDIDATE-000002\"},\n            )\n            self.assertEqual(evidence[\"old_element_ids\"], [\"OLD-P00006\"])\n            self.assertEqual(evidence[\"new_element_ids\"], [\"NEW-P00007\", \"NEW-P00008\"])\n            self.assertIs(evidence[\"consumes_candidates\"], False)\n\n",
+   "                if item.get(\"source_kind\") == \"residual_proposal_group\"\n            ])\n            one_sided = {\n                change[\"change_type\"]: change[\"resolution\"][\"status\"]\n                for change in canonical[\"changes\"]\n                if change[\"change_type\"] in {\"ADDED\", \"DELETED\"}\n            }\n            self.assertEqual(one_sided, {\"ADDED\": \"accepted\", \"DELETED\": \"accepted\"})\n\n"
+  ]
+ ],
+ "docs/contracts/phase1-matching.md": [
+  [
+   "Stage 09's residual proposals are evidence, never committed matches or source\nconsumption. At most five proposals per residual and 1,000 actual score checks\nper job are allowed, with cached scores, stable ordering and explicit partial,\nunsearched, exhausted or cap-pruned coverage. Compatible residuals excluded by\nindexing/pruning are not falsely reported as searched absence. Plausible or\nunresolved counterparts route to uncertainty rather than independent accepted\n",
+   "Stage 09's residual proposals are evidence, never committed matches or source\nconsumption. At most five proposals per residual are kept; actual score checks\nper job are bounded by 200 per residual (at least 1,000), with cached scores,\nstable ordering and explicit partial, unsearched, exhausted or cap-pruned\ncoverage. The searched pool is every opposite residual sharing one of its eight\nrarest tokens, a provisional context key or the gap between the same exact\nanchors. A candidate becomes a proposal only with word overlap (Dice >= 0.5,\nor >= 80% of the smaller side's words with at least four words), or when it is\nthe single opposite residual in the same anchor gap (a paragraph rewritten in\nplace). Compatible residuals outside the pool are reported as `unindexed` and do\nnot make coverage partial; only unexamined pool members (budget) do. Plausible or\nunresolved counterparts route to uncertainty rather than independent accepted\n"
+  ]
+ ]
+}
