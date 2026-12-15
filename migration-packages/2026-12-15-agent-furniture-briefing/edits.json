@@ -1,0 +1,110 @@
+{
+ "src/document_compare/phase1/structure/furniture.py": [
+  [
+   "RECURRENCE_EDGE_MAX_CHARACTERS = 40",
+   "RECURRENCE_EDGE_MAX_CHARACTERS = 100"
+  ],
+  [
+   "RECURRENCE_EDGE_MAX_WORDS = 5",
+   "RECURRENCE_EDGE_MAX_WORDS = 14"
+  ]
+ ],
+ "src/document_compare/phase2/agent/controller.py": [
+  [
+   "_OBSERVATION_LIMIT = 60_000\n",
+   "_OBSERVATION_LIMIT = 60_000\n_DIGEST_RECORDS = 25\n_DIGEST_SNIPPET = 120\n_DIGEST_BRIEF = 300\n"
+  ],
+  [
+   "            ids = _RECORD_ID.findall(json.dumps(observation[\"result\"], default=str))\n            observation[\"result\"] = {\"compacted\": True, \"record_ids\": sorted(set(ids))[:50]}\n            observation.pop(\"change_brief\", None)\n            observation.pop(\"member_change_briefs\", None)\n",
+   "            result = observation[\"result\"]\n            ids = _RECORD_ID.findall(json.dumps(result, default=str))\n            observation[\"result\"] = {\n                \"compacted\": True, \"record_ids\": sorted(set(ids))[:50],\n                \"digest\": _digest_records(result, observation),\n            }\n            observation.pop(\"change_brief\", None)\n            observation.pop(\"member_change_briefs\", None)\n\n\ndef _digest_records(result: Any, observation: dict[str, Any]) -> list[dict[str, Any]]:\n    \"\"\"One short line per record so compaction keeps what changed, not only the ID.\"\"\"\n    digest: list[dict[str, Any]] = []\n    seen: set[str] = set()\n    stack = [result]\n    while stack and len(digest) < _DIGEST_RECORDS:\n        node = stack.pop(0)\n        if isinstance(node, dict):\n            record_id = node.get(\"record_id\")\n            if isinstance(record_id, str) and _RECORD_ID.fullmatch(record_id) and record_id not in seen:\n                seen.add(record_id)\n                line = {key: node[key] for key in (\"record_id\", \"change_type\", \"pages\") if key in node}\n                impact = node.get(\"impact\")\n                if isinstance(impact, dict):\n                    line[\"impact\"] = {k: impact[k] for k in (\"level\", \"priority\") if k in impact}\n                text = node.get(\"snippet\") or node.get(\"anchor\")\n                if isinstance(text, str):\n                    line[\"snippet\"] = \" \".join(text.split())[:_DIGEST_SNIPPET]\n                digest.append(line)\n            stack.extend(node.values())\n        elif isinstance(node, list):\n            stack.extend(node)\n    brief = observation.get(\"change_brief\")\n    if brief and digest:\n        digest[0][\"brief\"] = json.dumps(brief, ensure_ascii=False, default=str)[:_DIGEST_BRIEF]\n    return digest\n"
+  ]
+ ],
+ "src/document_compare/phase2/agent/prompts.py": [
+  [
+   "A compacted observation only retains IDs.",
+   "A compacted observation keeps only IDs and a one-line digest per record."
+  ],
+  [
+   "Use short Markdown (bullets allowed). Cite each finding by its verbatim\n    record_id.",
+   "Use short Markdown (bullets allowed). Cite each finding you describe\n    individually by its verbatim record_id; findings only counted inside a group\n    need no ID."
+  ],
+  [
+   "- Overview (\"was hat sich ge\u00e4ndert\", \"wichtigste \u00c4nderungen\"): Summarize,\n  then search with impact=content and priority=high. If there are too few\n  results, search with impact=content and omit priority. When snippets do not\n  suffice, fetch details for at most three top findings. Start with a line of\n  counts from summarize, then give 3\u20137 bullets if supported, each with bold\n  ID, section or page, and a line of substance. End with how to see all\n  content findings via the \u201eAlle inhaltlichen \u00c4nderungen\u201c preset.\n- Topic or section (\"Fristen\", \"in Abschnitt AT 4\"): Search for the topic or\n  section terms. Give bullets with ID, page and substance. Say if truncated.\n",
+   "- Overview (\"was hat sich ge\u00e4ndert\", \"wichtigste \u00c4nderungen\"): Summarize,\n  then search with impact=content and do not filter by priority: priority is\n  only a keyword heuristic, so never present it as importance. Choose the\n  key findings yourself by reading the retrieved text. When snippets do not\n  suffice, fetch details for at most three top findings. Answer as a briefing\n  (see BRIEFING) and end with how to see all content findings via the\n  \u201eAlle inhaltlichen \u00c4nderungen\u201c preset.\n- Topic or section (\"Fristen\", \"in Abschnitt AT 4\", \"\u00c4nderungen in Artikel 4\"):\n  Work out what the user wants to know, search the topic or section terms with\n  impact=content, add a second search only if the first leaves an obvious gap,\n  and fetch details for at most three key findings to get the from \u2192 to edit.\n  Answer as a briefing (see BRIEFING), not as a hit list. Say if truncated.\n- Unclear scope: If the question names no topic, section or ID and any search\n  would be arbitrary (\"Was ist mit dem Vertrag?\"), return final with one short\n  clarifying question and up to three suggestions. Never ask when a reasonable\n  search is possible; search first.\n- BRIEFING: Write for a reader who will not read the whole section. Order:\n  (1) one sentence on the overall character of the changes in scope (for\n  example mostly small editorial adjustments, or a few substantive changes),\n  supported by the impact levels and counts you retrieved; (2) the two to four\n  changes that matter most, each as plain-language substance with from \u2192 to,\n  bold ID and page, and what it means in practice, marked as your\n  Einsch\u00e4tzung when it goes beyond the quoted wording; (3) one sentence that\n  groups the remaining findings by theme, with how many the search returned\n  and no IDs; (4) a pointer that every cited ID opens in the viewer for the\n  verbatim Alt and Neu text. Cite at most five IDs. A block is a folder:\n  describe it as one event from label (its topic), preview (first and last\n  text), element_count and pages (for example \"Abschnitt erg\u00e4nzt, 6 Abs\u00e4tze,\n  S. 13\u201314\"). anchor is only the parent heading and can be generic. Open at\n  most three blocks with details(kind=block) when the label and preview do not\n  tell what the block says; do not open the rest. Never call\n  a change small or editorial unless impact or the text you retrieved shows it.\n"
+  ],
+  [
+   "any list to about 6 bullets of one line each (bold ID, page, substance).",
+   "any list to about 6 bullets of one line each (bold ID, page, substance);\n  a briefing may use short paragraphs instead of bullets."
+  ],
+  [
+   "Cite each finding with the verbatim ID in bold. If an answer_check",
+   "Cite each finding you describe with the verbatim ID in bold. If an answer_check"
+  ]
+ ],
+ "src/document_compare/phase2/reader/result_reader.py": [
+  [
+   "def project_change_block(block: dict[str, Any]) -> dict[str, Any]:",
+   "BLOCK_LABEL_LENGTH = 120\nBLOCK_PREVIEW_LENGTH = 100\n\n\ndef _block_label_and_preview(\n    block: dict[str, Any], members: list[dict[str, Any]], anchor: str | None,\n) -> tuple[str | None, str]:\n    \"\"\"Deterministic folder label: first heading member, else the anchor; plus first/last text.\"\"\"\n    side = block.get(\"side\")\n    texts = []\n    heading = None\n    for member in members:\n        part = _as_dict(member.get(side))\n        text = \" \".join(str(part.get(\"text\") or part.get(\"comparison_text\") or \"\").split())\n        if not text:\n            continue\n        texts.append(text)\n        if heading is None and part.get(\"element_type\") == \"heading\":\n            heading = text\n    label = (heading or anchor or None)\n    if label is not None:\n        label = label[:BLOCK_LABEL_LENGTH]\n    preview = \" \u2026 \".join(dict.fromkeys(\n        [texts[0][:BLOCK_PREVIEW_LENGTH], texts[-1][:BLOCK_PREVIEW_LENGTH]] if texts else []\n    ))\n    return label, preview\n\ndef project_change_block(block: dict[str, Any]) -> dict[str, Any]:"
+  ],
+  [
+   "                \"needs_review\": needs_review,\n                \"confirmed\": confirmed,\n                \"fields\": {\n                    \"record_id\": record_id,\n                    \"anchor\": metadata[\"anchor\"],",
+   "                \"needs_review\": needs_review,\n                \"confirmed\": confirmed,\n                **dict(zip((\"label\", \"preview\"), _block_label_and_preview(item, members, metadata[\"anchor\"]))),\n                \"fields\": {\n                    \"record_id\": record_id,\n                    \"anchor\": metadata[\"anchor\"],"
+  ],
+  [
+   "\"block_id\", \"side\", \"anchor\", \"element_count\", \"contains_heading\",",
+   "\"block_id\", \"side\", \"anchor\", \"label\", \"preview\", \"element_count\", \"contains_heading\","
+  ]
+ ],
+ "tests/phase1/test_typing_and_furniture.py": [
+  [
+   "            self._repeat(\"This running footer is far too long to qualify.\", y=95),\n            self._repeat(\"One two three four five six\", y=95),\n",
+   "            self._repeat(\n                \"This running footer is far too long to qualify as page furniture because it \"\n                \"keeps going well beyond one hundred characters\", y=95),\n            self._repeat(\"One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen\", y=95),\n"
+  ],
+  [
+   "    def test_footer_requires_ninety_percent_at_edge_and_leaves_body_occurrence(self):",
+   "    def test_forty_one_character_classification_header_is_furniture(self):\n        header = \"ACM CLEARING Classification: Confidential\"\n        self.assertEqual(len(header), 41)\n        elements = self._repeat(header, count=6) + [_element(\"P-7\", \"Body text\", page=7, order=7)]\n        furniture = classify_derived_furniture(_document(elements))\n        self.assertEqual(set(furniture[\"element_ids\"]), {f\"P-{page}\" for page in range(1, 7)})\n        self.assertEqual(furniture[\"by_element\"][\"P-1\"][\"evidence_path\"], \"recurrence_edge_only\")\n\n    def test_twelve_word_title_line_on_part_of_the_pages_is_furniture(self):\n        title = \"Example Payment Message Transfer Service Bulk and Batch Processing Interface Specifications\"\n        elements = self._repeat(title, count=6)\n        furniture = classify_derived_furniture(_document(elements))\n        self.assertEqual(len(furniture[\"element_ids\"]), 6)\n\n    def test_longer_header_still_needs_other_document_confirmation(self):\n        header = \"ACM CLEARING Classification: Confidential\"\n        derived = classify_derived_furniture(_document(self._repeat(header, count=6)))\n        alone = confirm_furniture_exclusions(\n            derived, classify_derived_furniture(_document([_element(\"P-1\", \"Body text\", page=1)])),\n        )\n        self.assertFalse(alone[\"by_element\"][\"P-1\"][\"exclusion_confirmed_by_other_document\"])\n\n    def test_footer_requires_ninety_percent_at_edge_and_leaves_body_occurrence(self):"
+  ],
+  [
+   "        self.assertEqual(classify_derived_furniture(self._pages(count=10))[\"element_ids\"], [])\n",
+   "        # Below 90% the line can only be recurrence evidence, which excludes nothing\n        # until the other document derives the same group.\n        furniture = classify_derived_furniture(self._pages(count=10))\n        self.assertEqual(furniture_exclusion_ids(furniture), set())\n        self.assertEqual(\n            {record[\"evidence_path\"] for record in furniture[\"by_element\"].values()},\n            {\"recurrence_edge_only\"},\n        )\n"
+  ],
+  [
+   "                self.assertEqual(classify_derived_furniture(document)[\"element_ids\"], [])\n\n\nclass ListItemTypingTest",
+   "                self.assertEqual(furniture_exclusion_ids(classify_derived_furniture(document)), set())\n\n\nclass ListItemTypingTest"
+  ]
+ ],
+ "tests/phase2/test_agent_graph.py": [
+  [
+   "APPEND",
+   "\n\nclass CompactionDigestTest(unittest.TestCase):\n    def test_compaction_keeps_a_digest_with_substance_not_only_ids(self):\n        from document_compare.phase2.agent import controller\n\n        hit = {\n            \"record_id\": \"CHANGE-000007\", \"kind\": \"change\", \"change_type\": \"MODIFIED\",\n            \"pages\": [12], \"impact\": {\"level\": \"content\", \"priority\": \"high\"},\n            \"snippet\": \"Die Meldefrist betr\u00e4gt \" + \"14 \" * 80,\n        }\n        old = {\"action\": \"search\", \"result\": {\"returned\": [hit], \"padding\": \"x\" * 70_000}}\n        newest = {\"action\": \"search\", \"result\": {\"returned\": []}}\n        observations = [old, newest]\n        controller._compact_observations(observations)\n        compacted = observations[0][\"result\"]\n        self.assertTrue(compacted[\"compacted\"])\n        self.assertEqual(compacted[\"record_ids\"], [\"CHANGE-000007\"])\n        line = compacted[\"digest\"][0]\n        self.assertEqual(line[\"pages\"], [12])\n        self.assertEqual(line[\"impact\"], {\"level\": \"content\", \"priority\": \"high\"})\n        self.assertTrue(line[\"snippet\"].startswith(\"Die Meldefrist\"))\n        self.assertLessEqual(len(line[\"snippet\"]), controller._DIGEST_SNIPPET)\n        self.assertEqual(observations[1], newest)\n"
+  ]
+ ],
+ "tests/phase2/test_agent_reader.py": [
+  [
+   "        self.assertEqual(observations[0][\"result\"], {\"compacted\": True, \"record_ids\": sorted(ids)[:50]})\n        self.assertEqual(observations[1][\"result\"], {\"compacted\": True, \"record_ids\": [\"MOVE-000001\"]})\n",
+   "        for index, expected in ((0, sorted(ids)[:50]), (1, [\"MOVE-000001\"])):\n            compacted = dict(observations[index][\"result\"])\n            self.assertIsInstance(compacted.pop(\"digest\"), list)\n            self.assertEqual(compacted, {\"compacted\": True, \"record_ids\": expected})\n"
+  ]
+ ],
+ "tests/phase2/test_change_blocks.py": [
+  [
+   "        self.assertEqual(hit[\"anchor\"], \"Geltungsbereich\")\n",
+   "        self.assertEqual(hit[\"anchor\"], \"Geltungsbereich\")\n        self.assertEqual(hit[\"label\"], \"Geltungsbereich\")  # no heading member: falls back to anchor\n        self.assertEqual(hit[\"preview\"], \"Aufbewahrung: Meldung 1 entf\u00e4llt. \u2026 Aufbewahrung: Meldung 4 entf\u00e4llt.\")\n"
+  ],
+  [
+   "    def test_expansion_and_priority_follow_the_cursor(self):",
+   "    def test_label_prefers_a_heading_member_and_stays_bounded(self):\n        canonical = _canonical()\n        canonical[\"changes\"][2][\"old\"].update(element_type=\"heading\", text=\"AT 4.3.4 \" + \"Datenmanagement \" * 20)\n        hit, = reader.search(JOB, canonical, kind=\"block\")[\"returned\"]\n        self.assertTrue(hit[\"label\"].startswith(\"AT 4.3.4 Datenmanagement\"))\n        self.assertLessEqual(len(hit[\"label\"]), reader.BLOCK_LABEL_LENGTH)\n        self.assertLessEqual(len(hit[\"preview\"]), 2 * reader.BLOCK_PREVIEW_LENGTH + 3)\n        self.assertNotIn(\"label\", reader.details(JOB, canonical, kind=\"block\", record_id=BLOCK_ID)[\"block\"])\n\n    def test_expansion_and_priority_follow_the_cursor(self):"
+  ]
+ ],
+ "docs/contracts/phase1-matching.md": [
+  [
+   "text of at most\n40 characters and five words,",
+   "text of at most\n100 characters and 14 words,"
+  ]
+ ],
+ "docs/contracts/three-tool-reader.md": [
+  [
+   "  `change_ids_truncated`.\n",
+   "  `change_ids_truncated`. It also carries a deterministic `label` (the text of\n  the first heading member, otherwise the preceding heading; at most 120\n  characters) and a `preview` (the start of the first and last member text,\n  at most 100 characters each). Both are navigation aids built from the saved\n  result without a model call; they are not a summary, a semantic claim or\n  searchable text. `details(kind=\"block\")` is unchanged.\n"
+  ]
+ ]
+}
